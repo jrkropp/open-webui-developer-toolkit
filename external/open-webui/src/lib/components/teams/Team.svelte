@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
@@ -85,6 +86,7 @@
 	$: if (tab !== queriedTab) {
 		queriedTab = tab;
 		query = '';
+		membersPage = 1;
 	}
 	let searchTimer: ReturnType<typeof setTimeout>;
 	onDestroy(() => clearTimeout(searchTimer));
@@ -94,6 +96,7 @@
 	let showFolderModal = false;
 	let showAddMembers = false;
 	let showDeleteConfirm = false;
+	let showLeaveConfirm = false;
 	let showPinPicker = false;
 	let listElement: HTMLElement;
 
@@ -141,6 +144,7 @@
 	};
 	$: sharedGroups = sharedKinds.filter(({ kind }) => (items?.[kind].length ?? 0) > 0);
 	$: overviewEmpty = items !== null && sharedGroups.length === 0 && !items.team.length;
+	$: activeMembers = (members ?? []).filter((member) => !member.archived_at);
 
 	const load = async (teamId: string) => {
 		notFound = false;
@@ -148,7 +152,7 @@
 			members = null;
 			membersPage = 1;
 		}
-		const res = await getTeamById(localStorage.token, teamId).catch(() => null);
+		const res = await getTeamById(getAccessToken(), teamId).catch(() => null);
 		if (!res) {
 			team = null;
 			notFound = true;
@@ -157,7 +161,7 @@
 		team = res;
 		items =
 			res.role || $user?.role === 'admin'
-				? await getTeamItems(localStorage.token, teamId).catch((error) => {
+				? await getTeamItems(getAccessToken(), teamId).catch((error) => {
 						toast.error(`${error}`);
 						return null;
 					})
@@ -165,7 +169,7 @@
 	};
 
 	const loadMembers = async () => {
-		const res = await getTeamMembers(localStorage.token, id, query.trim(), membersPage).catch(
+		const res = await getTeamMembers(getAccessToken(), id, query.trim(), membersPage).catch(
 			(error) => {
 				toast.error(`${error}`);
 				return null;
@@ -200,7 +204,7 @@
 	const saveIcon = async (icon: string | null) => {
 		if (!team) return;
 		const res = await run(() =>
-			updateTeamById(localStorage.token, team!.id, {
+			updateTeamById(getAccessToken(), team!.id, {
 				name: team!.name,
 				description: team!.description,
 				meta: { icon }
@@ -213,7 +217,7 @@
 	const savePins = async (pins: TeamPin[]) => {
 		if (!team) return;
 		const res = await run(() =>
-			updateTeamById(localStorage.token, team!.id, {
+			updateTeamById(getAccessToken(), team!.id, {
 				name: team!.name,
 				description: team!.description,
 				data: { pinned: pins }
@@ -227,7 +231,7 @@
 
 	const setArchived = async (archive: boolean) => {
 		const res = await run(() =>
-			archive ? archiveTeamById(localStorage.token, id) : restoreTeamById(localStorage.token, id)
+			archive ? archiveTeamById(getAccessToken(), id) : restoreTeamById(getAccessToken(), id)
 		);
 		if (res) setTeam(res);
 	};
@@ -239,17 +243,17 @@
 
 	const joinHandler = async () => {
 		if (!team) return;
-		const res = await run(() => joinTeamById(localStorage.token, team!.id));
+		const res = await run(() => joinTeamById(getAccessToken(), team!.id));
 		if (!res) return;
 		// Joining also joins the teams above, so reload the user's teams rather than adding one.
-		const active = await getTeams(localStorage.token).catch(() => null);
+		const active = await getTeams(getAccessToken()).catch(() => null);
 		if (active) teams.update((list) => [...active, ...list.filter((item) => item.archived_at)]);
 		await load(id);
 	};
 
 	const leaveHandler = async () => {
 		if (!team || !$user) return;
-		const res = await run(() => removeTeamMembers(localStorage.token, team!.id, [$user!.id]));
+		const res = await run(() => removeTeamMembers(getAccessToken(), team!.id, [$user!.id]));
 		if (res) {
 			teams.update((list) => list.filter((item) => item.id !== team?.id));
 			goto('/');
@@ -258,7 +262,7 @@
 
 	const deleteHandler = async () => {
 		if (!team) return;
-		const res = await run(() => deleteTeamById(localStorage.token, team!.id));
+		const res = await run(() => deleteTeamById(getAccessToken(), team!.id));
 		if (res) {
 			teams.update((list) => list.filter((item) => item.id !== team?.id));
 			goto('/');
@@ -270,11 +274,11 @@
 		name = name?.trim();
 		if (!name || !team) return toast.error($i18n.t('Folder name cannot be empty.'));
 		const teamId = team.id;
-		const folder = await run(() => createNewFolder(localStorage.token, { name, data, meta }));
+		const folder = await run(() => createNewFolder(getAccessToken(), { name, data, meta }));
 		if (!folder) return null;
 		const shared = await run(() =>
 			updateFolderAccessById(
-				localStorage.token,
+				getAccessToken(),
 				folder.id,
 				['read', 'write'].map((permission) => ({
 					principal_type: 'team',
@@ -446,6 +450,11 @@
 			{$i18n.t(`Are you sure you want to delete "{{NAME}}"?`, { NAME: team.name })}
 		</div>
 	</ConfirmDialog>
+	<ConfirmDialog
+		bind:show={showLeaveConfirm}
+		confirmLabel={$i18n.t('Leave')}
+		onConfirm={leaveHandler}
+	/>
 {/if}
 
 <div class="flex h-full w-full max-w-full flex-col">
@@ -460,6 +469,7 @@
 				{#if !$showSidebar}
 					<Tooltip content={$i18n.t('Open Sidebar')}>
 						<button
+							id="sidebar-toggle-button"
 							class="me-1 flex cursor-pointer rounded-lg text-base-500 transition hover:bg-base-50/40 hover:text-base-700 dark:text-base-400 dark:hover:bg-base-800/40 dark:hover:text-base-200"
 							aria-label={$i18n.t('Open Sidebar')}
 							type="button"
@@ -548,6 +558,9 @@
 										{#if member.id === $user?.id}
 											<span class={listMeta}>{$i18n.t('You')}</span>
 										{/if}
+										{#if member.archived_at}
+											<span class={listMeta}>{$i18n.t('Archived')}</span>
+										{/if}
 									</div>
 									<div class="hidden w-64 shrink-0 truncate md:block {listMeta}">
 										{member.email}
@@ -560,7 +573,7 @@
 												on:change={(e) =>
 													changeMembers(() =>
 														setTeamMemberRole(
-															localStorage.token,
+															getAccessToken(),
 															id,
 															[member.id],
 															(e.target as HTMLSelectElement).value as TeamRole
@@ -585,9 +598,7 @@
 											data-focus-row={member.id}
 											on:click={() =>
 												withListFocus(listElement, member.id, () =>
-													changeMembers(() =>
-														removeTeamMembers(localStorage.token, id, [member.id])
-													)
+													changeMembers(() => removeTeamMembers(getAccessToken(), id, [member.id]))
 												)}><XMark className="size-3.5" /></button
 										>
 									{:else if canManageMembers}
@@ -604,7 +615,7 @@
 					<div class="my-10 flex justify-center"><Spinner className="size-4" /></div>
 				{:else}
 					<!-- Overview: Linear's team home at our sizes (artifacts/research/dial-in/team-overview/brief.md), full width like the Members tab. -->
-					<div class="grid w-full gap-7 pt-1 md:grid-cols-[minmax(0,1fr)_13rem]">
+					<div class="grid w-full gap-7 pt-1 md:grid-cols-[minmax(0,1fr)_16rem]">
 						<div class="min-w-0">
 							<div class="flex items-center gap-3">
 								{#if canManageTeam}
@@ -632,7 +643,7 @@
 									onEdit={canManageTeam ? () => (showEditModal = true) : null}
 									onArchive={canEdit ? () => setArchived(true) : null}
 									onUnarchive={isOwner && archived ? () => setArchived(false) : null}
-									onLeave={team.role && !archived ? leaveHandler : null}
+									onLeave={team.role && !archived ? () => (showLeaveConfirm = true) : null}
 									onDelete={isOwner ? () => (showDeleteConfirm = true) : null}
 								>
 									<div class={quietButton}><MoreHorizontal className="size-3.5" /></div>
@@ -763,15 +774,17 @@
 							<div>
 								<div class={railLabel}>{$i18n.t('Members')}</div>
 								<a href={tabHref('members')} class={overviewRow}>
-									<span class="flex -space-x-1.5">
-										{#each (members ?? []).slice(0, 5) as member (member.id)}
-											<img
-												class="size-5 rounded-full object-cover ring-2 ring-base-0 dark:ring-base-900"
-												src={`${WEBUI_API_BASE_URL}/users/${member.id}/profile/image`}
-												alt=""
-											/>
-										{/each}
-									</span>
+									{#if activeMembers.length > 0}
+										<span class="flex -space-x-1.5">
+											{#each activeMembers.slice(0, 5) as member (member.id)}
+												<img
+													class="size-5 rounded-full object-cover ring-2 ring-base-0 dark:ring-base-900"
+													src={`${WEBUI_API_BASE_URL}/users/${member.id}/profile/image`}
+													alt=""
+												/>
+											{/each}
+										</span>
+									{/if}
 									<span class="text-base-500 dark:text-base-400">{team.member_count}</span>
 								</a>
 								{#if canManageMembers}

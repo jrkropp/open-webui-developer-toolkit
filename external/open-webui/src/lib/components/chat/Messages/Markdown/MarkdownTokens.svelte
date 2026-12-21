@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { decode } from 'html-entities';
 	import { onMount, getContext } from 'svelte';
 	import type { Readable } from 'svelte/store';
@@ -74,6 +75,7 @@
 
 	export let onTaskClick: Function = () => {};
 	export let onSourceClick: Function = () => {};
+	export let onOpenPath: ((path: string) => void) | null = null;
 	export let onToolCallResolved: Function = () => {};
 
 	const taskId = `task-${uuidv4()}`;
@@ -106,6 +108,8 @@
 		};
 
 		for (const token of tokenList) {
+			// List items render their own task checkbox.
+			if (token.type === 'checkbox') continue;
 			if (
 				token.type === 'details' &&
 				token.attributes?.type === 'tool_calls' &&
@@ -143,7 +147,7 @@
 		resolvingCallId = callId;
 		try {
 			const res = await resolveChatMessageToolCall(
-				localStorage.token,
+				getAccessToken(),
 				chatId,
 				messageId,
 				callId,
@@ -168,21 +172,15 @@
 		(displayTokens[0]?.type === 'paragraph' || displayTokens[0]?.type === 'text');
 
 	const exportTableToCSVHandler = (token, tokenIdx = 0) => {
-		// Extract header row text, decode HTML entities, and escape for CSV.
-		const header = token.header.map(
-			(headerCell) =>
-				`"${decode(headerCell.tokens.map((token) => token.text).join('')).replace(/"/g, '""')}"`
-		);
+		// Decode HTML entities outside code spans, escape double quotes, wrap in double quotes.
+		const csvCell = (cell) =>
+			`"${cell.tokens
+				.map((token) => (token.type === 'codespan' ? token.text : decode(token.text)))
+				.join('')
+				.replace(/"/g, '""')}"`;
 
-		// Create an array for rows that will hold the mapped cell text.
-		const rows = token.rows.map((row) =>
-			row.map((cell) => {
-				// Map tokens into a single text
-				const cellContent = cell.tokens.map((token) => token.text).join('');
-				// Decode HTML entities and escape double quotes, wrap in double quotes
-				return `"${decode(cellContent).replace(/"/g, '""')}"`;
-			})
-		);
+		const header = token.header.map(csvCell);
+		const rows = token.rows.map((row) => row.map(csvCell));
 
 		// Combine header and rows
 		const csvData = [header, ...rows];
@@ -216,6 +214,7 @@
 				{done}
 				{sourceIds}
 				{onSourceClick}
+				{onOpenPath}
 			/>
 		</svelte:element>
 	{:else if token.type === 'code'}
@@ -271,6 +270,7 @@
 												{done}
 												{sourceIds}
 												{onSourceClick}
+												{onOpenPath}
 											/>
 										</div>
 									</div>
@@ -297,6 +297,7 @@
 												{done}
 												{sourceIds}
 												{onSourceClick}
+												{onOpenPath}
 											/>
 										</div>
 									</td>
@@ -356,18 +357,22 @@
 					{onTaskClick}
 					{sourceIds}
 					{onSourceClick}
+					{onOpenPath}
 					{onToolCallResolved}
 				/>
 			</blockquote>
 		{/if}
 	{:else if token.type === 'list'}
+		<!-- Avoids redundant dir updates while streaming. -->
 		{#if token.ordered}
-			<ol start={token.start || 1} dir="auto">
+			{@const start = token.start || 1}
+			<ol {start} dir="auto">
 				{#each token.items as item, itemIdx}
+					{@const isTask = !!item?.task}
 					<li
 						dir="auto"
 						class="text-start"
-						id={item?.task ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
+						id={isTask ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
 					>
 						{#if item?.task}
 							<input
@@ -406,6 +411,7 @@
 							{onTaskClick}
 							{sourceIds}
 							{onSourceClick}
+							{onOpenPath}
 						/>
 					</li>
 				{/each}
@@ -413,10 +419,11 @@
 		{:else}
 			<ul dir="auto" class="">
 				{#each token.items as item, itemIdx}
+					{@const isTask = !!item?.task}
 					<li
 						dir="auto"
-						class="text-start {item?.task ? 'relative list-none' : ''}"
-						id={item?.task ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
+						class="text-start {isTask ? 'relative list-none' : ''}"
+						id={isTask ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
 					>
 						{#if item?.task}
 							<input
@@ -455,6 +462,7 @@
 									{onTaskClick}
 									{sourceIds}
 									{onSourceClick}
+									{onOpenPath}
 								/>
 							</div>
 						{:else}
@@ -474,6 +482,7 @@
 								{onTaskClick}
 								{sourceIds}
 								{onSourceClick}
+								{onOpenPath}
 							/>
 						{/if}
 					</li>
@@ -525,7 +534,7 @@
 									{messageId}
 									tokens={detailToken.tokens ?? []}
 									attributes={detailToken?.attributes}
-									{done}
+									done={done || detailToken?.attributes?.done === 'true'}
 									{allowEmbeds}
 									{save}
 									{preview}
@@ -535,6 +544,7 @@
 									{onTaskClick}
 									{sourceIds}
 									{onSourceClick}
+									{onOpenPath}
 								/>
 							</div>
 						</Collapsible>
@@ -587,7 +597,7 @@
 						{messageId}
 						tokens={token.tokens ?? []}
 						attributes={token?.attributes}
-						{done}
+						done={done || token?.attributes?.done === 'true'}
 						{allowEmbeds}
 						{save}
 						{preview}
@@ -597,6 +607,7 @@
 						{onTaskClick}
 						{sourceIds}
 						{onSourceClick}
+						{onOpenPath}
 					/>
 				</div>
 			</Collapsible>
@@ -636,6 +647,7 @@
 					{done}
 					{sourceIds}
 					{onSourceClick}
+					{onOpenPath}
 				/>
 			</span>
 		{:else}
@@ -646,6 +658,7 @@
 					{done}
 					{sourceIds}
 					{onSourceClick}
+					{onOpenPath}
 				/>
 			</p>
 		{/if}
@@ -659,6 +672,7 @@
 						{done}
 						{sourceIds}
 						{onSourceClick}
+						{onOpenPath}
 					/>
 				{:else}
 					{unescapeHtml(token.text)}
@@ -671,6 +685,7 @@
 				{done}
 				{sourceIds}
 				{onSourceClick}
+				{onOpenPath}
 			/>
 		{:else}
 			{unescapeHtml(token.text)}

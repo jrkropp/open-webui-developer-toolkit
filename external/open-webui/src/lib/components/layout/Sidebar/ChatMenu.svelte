@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { getContext, setContext, tick } from 'svelte';
 
@@ -16,6 +17,8 @@
 		toggleChatPinnedStatusById
 	} from '$lib/apis/chats';
 	import { chats, config, folders, settings, theme, user, visibleControls } from '$lib/stores';
+	import type { FolderDetails } from '$lib/stores/folderStates';
+	import { movePin } from '$lib/stores/pins';
 	import { createMessagesList, removeAllDetails } from '$lib/utils';
 	import { saveChatPdf, saveTextPdf } from '$lib/utils/pdf';
 	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
@@ -25,6 +28,7 @@
 	import EditPencilIcon from './icons/EditPencil.svelte';
 	import FolderIcon from '$lib/components/icons/Folder.svelte';
 	import Messages from '$lib/components/chat/Messages.svelte';
+	import MoveIcon from './icons/Move.svelte';
 	import PinIcon from './icons/Pin.svelte';
 	import PinSlashIcon from './icons/PinSlash.svelte';
 	import ShareIcon from './icons/Share.svelte';
@@ -46,6 +50,7 @@
 	export let markUnreadHandler: Function = () => {};
 
 	export let chatId = '';
+	export let inFolder = false;
 	export let archived = false;
 	export let readonly = false;
 
@@ -62,12 +67,13 @@
 	}) => void | Promise<void> = () => {};
 
 	const pinHandler = async () => {
-		const chat = await toggleChatPinnedStatusById(localStorage.token, chatId);
+		const chat = await toggleChatPinnedStatusById(getAccessToken(), chatId);
+		if (chat.pinned) await movePin(getAccessToken(), chatId);
 		await onPinChange(chat);
 	};
 
 	const checkPinned = async () => {
-		pinned = await getChatPinnedStatusById(localStorage.token, chatId);
+		pinned = await getChatPinnedStatusById(getAccessToken(), chatId);
 	};
 
 	const getChatAsText = async (chat) => {
@@ -82,7 +88,7 @@
 	};
 
 	const downloadTxt = async () => {
-		const chat = await getChatById(localStorage.token, chatId);
+		const chat = await getChatById(getAccessToken(), chatId);
 		if (!chat) {
 			return;
 		}
@@ -96,7 +102,7 @@
 	};
 
 	const downloadPdf = async () => {
-		chat = await getChatById(localStorage.token, chatId);
+		chat = await getChatById(getAccessToken(), chatId);
 		if (!chat) {
 			return;
 		}
@@ -117,7 +123,7 @@
 	};
 
 	const downloadJSONExport = async () => {
-		const chat = await getChatById(localStorage.token, chatId);
+		const chat = await getChatById(getAccessToken(), chatId);
 
 		if (chat) {
 			let blob = new Blob([JSON.stringify([chat])], {
@@ -126,6 +132,10 @@
 			saveAs(blob, `chat-export-${Date.now()}.json`);
 		}
 	};
+
+	$: ownFolders = ($folders as FolderDetails[])
+		.filter((folder) => folder.user_id === $user?.id)
+		.sort((a, b) => b.updated_at - a.updated_at);
 
 	$: if (show && !readonly) {
 		checkPinned();
@@ -296,7 +306,7 @@
 					</button>
 				{/if}
 
-				{#if chatId && $folders.length > 0}
+				{#if chatId && (inFolder || ownFolders.length > 0)}
 					<DropdownSub contentClass="select-none z-50 max-h-52 overflow-y-auto scrollbar-hidden">
 						<button
 							role="menuitem"
@@ -304,11 +314,24 @@
 							draggable="false"
 							class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 select-none w-full"
 						>
-							<FolderIcon className="size-3.5" />
+							<MoveIcon className="size-3.5" />
 							<div class="flex items-center">{$i18n.t('Move')}</div>
 						</button>
 
-						{#each $folders.sort((a, b) => b.updated_at - a.updated_at) as folder}
+						{#if inFolder}
+							<button
+								role="menuitem"
+								draggable="false"
+								class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
+								on:click={() => {
+									dropdown.close();
+									moveChatHandler(chatId, null);
+								}}
+							>
+								<div class="flex items-center">{$i18n.t('No folder')}</div>
+							</button>
+						{/if}
+						{#each ownFolders as folder}
 							<button
 								role="menuitem"
 								draggable="false"

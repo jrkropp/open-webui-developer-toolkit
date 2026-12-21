@@ -122,6 +122,7 @@
 
 <div
 	class="flex h-full min-h-0 flex-col text-xs font-normal text-base-600 dark:text-base-400"
+	role="region"
 	aria-label={$i18n.t('Compare')}
 >
 	<div class="flex shrink-0 flex-wrap items-center gap-3 px-5 pt-4 pb-2">
@@ -135,7 +136,8 @@
 					[original, revised] = [revised, original];
 					void run();
 				}}
-				aria-label={$i18n.t('Swap')}><Icon name="swap" size={11} strokeWidth={1.4} /></button
+				aria-label={$i18n.t('Swap')}
+				><Icon name="swap" class="size-2.75" strokeWidth={1.4} /></button
 			>
 		</Tooltip>
 		<Tooltip content={$i18n.t('Refresh')}>
@@ -146,9 +148,8 @@
 				aria-label={$i18n.t('Refresh')}
 				><Icon
 					name="refresh"
-					size={11}
 					strokeWidth={1.4}
-					class={loading ? 'animate-spin' : ''}
+					class="size-2.75 {loading ? 'animate-spin' : ''}"
 				/></button
 			>
 		</Tooltip>
@@ -159,7 +160,7 @@
 					aria-label={$i18n.t('Diff settings')}
 					><Icon
 						name={mode === 'unified' ? 'list' : 'split-horizontal'}
-						size={11}
+						class="size-2.75"
 						strokeWidth={1.4}
 					/></button
 				>
@@ -175,13 +176,13 @@
 						>
 							<Icon
 								name={value === 'unified' ? 'list' : 'split-horizontal'}
-								size={12}
+								class="size-3"
 								strokeWidth={1.4}
 							/>
 							<span class="flex-1 text-start"
 								>{value === 'unified' ? $i18n.t('Unified') : $i18n.t('Split')}</span
 							>
-							{#if mode === value}<Icon name="check" size={12} strokeWidth={1.4} />{/if}
+							{#if mode === value}<Icon name="check" class="size-3" strokeWidth={1.4} />{/if}
 						</button>
 					{/each}
 					<hr class="border-base-100 dark:border-base-800" />
@@ -195,7 +196,7 @@
 						}}
 					>
 						<span class="flex-1 text-start">{$i18n.t('Hide whitespace')}</span>
-						{#if ignoreWhitespace}<Icon name="check" size={12} strokeWidth={1.4} />{/if}
+						{#if ignoreWhitespace}<Icon name="check" class="size-3" strokeWidth={1.4} />{/if}
 					</button>
 				</DropdownMenu>
 			</div>
@@ -204,7 +205,7 @@
 			type="button"
 			class="shrink-0 text-base-500 hover:text-base-900 dark:hover:text-base-0"
 			on:click|stopPropagation={onClose}
-			aria-label={$i18n.t('Close')}><Icon name="xmark" size={16} /></button
+			aria-label={$i18n.t('Close')}><Icon name="xmark" class="size-4" /></button
 		>
 	</div>
 	<div class="grid shrink-0 grid-cols-2 border-b border-base-1000/5 dark:border-base-0/5">
@@ -230,11 +231,13 @@
 		>
 			<span
 				class="text-green-600 dark:text-green-400"
+				role="img"
 				aria-label={$i18n.t('{{count}} added lines', { count: result.additions })}
 				>+{result.additions}</span
 			>
 			<span
 				class="text-base-500 dark:text-base-400"
+				role="img"
 				aria-label={$i18n.t('{{count}} removed lines', { count: result.deletions })}
 				>−{result.deletions}</span
 			>

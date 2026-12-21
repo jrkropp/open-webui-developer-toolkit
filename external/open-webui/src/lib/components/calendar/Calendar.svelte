@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getPageContext } from '$lib/utils/page';
 	const { goto, url: pageUrl, tab: pageTab, active } = getPageContext();
 
@@ -109,7 +110,7 @@
 
 	async function loadCalendars() {
 		try {
-			calendars = (await getCalendars(localStorage.token)) ?? [];
+			calendars = (await getCalendars(getAccessToken())) ?? [];
 			visibleCalendarIds = new Set(calendars.map((c) => c.id));
 		} catch (err) {
 			console.error('loadCalendars', err);
@@ -120,7 +121,7 @@
 	async function loadEvents() {
 		try {
 			const { start, end } = getVisibleRange();
-			events = await getCalendarEvents(localStorage.token, start, end);
+			events = await getCalendarEvents(getAccessToken(), start, end);
 		} catch (err) {
 			toast.error(`${err}`);
 		}
@@ -142,7 +143,7 @@
 
 	async function handleDeleteCalendar(id: string) {
 		try {
-			const result = await deleteCalendar(localStorage.token, id);
+			const result = await deleteCalendar(getAccessToken(), id);
 			if (result) {
 				toast.success($i18n.t('Calendar deleted'));
 				await loadCalendars();
@@ -173,7 +174,7 @@
 		}
 		occurrenceStart = evt.start_at;
 		editEvent = evt.instance_id
-			? ((await getCalendarEventById(localStorage.token, evt.id)) ?? evt)
+			? ((await getCalendarEventById(getAccessToken(), evt.id)) ?? evt)
 			: evt;
 		defaultStartAt = null;
 		showEventModal = true;
@@ -185,7 +186,7 @@
 		const { event, start_at, end_at } = e.detail;
 		events = events.map((x) => (x.id === event.id ? { ...x, start_at, end_at } : x));
 		try {
-			await updateCalendarEvent(localStorage.token, event.id, {
+			await updateCalendarEvent(getAccessToken(), event.id, {
 				start_at,
 				end_at: end_at ?? undefined
 			});
@@ -267,7 +268,7 @@
 			return;
 		}
 		try {
-			const event = await getCalendarEventById(localStorage.token, id);
+			const event = await getCalendarEventById(getAccessToken(), id);
 			if ($pageUrl.searchParams.get('event') !== id) return;
 			currentDate = new Date(event.start_at / 1e6);
 			occurrenceStart = event.start_at;
@@ -532,12 +533,26 @@
 						{/if}
 						<button type="button" on:click={() => handleCreateCalendar()}>
 							<Plus className="size-3.5" strokeWidth="2" />
-							<span class="flex-1 text-start">{$i18n.t('New calendar')}</span>
+							<Tooltip
+								as="span"
+								content={$i18n.t('New calendar')}
+								placement="top-start"
+								className="min-w-0 flex-1 truncate text-start"
+							>
+								{$i18n.t('New calendar')}
+							</Tooltip>
 						</button>
 						{#if $config?.features?.enable_calendar_subscriptions}
 							<button type="button" on:click={() => handleCreateCalendar(true)}>
 								<Link className="size-3.5" />
-								<span class="flex-1 text-start">{$i18n.t('Subscribe to calendar…')}</span>
+								<Tooltip
+									as="span"
+									content={$i18n.t('Subscribe to calendar…')}
+									placement="top-start"
+									className="min-w-0 flex-1 truncate text-start"
+								>
+									{$i18n.t('Subscribe to calendar…')}
+								</Tooltip>
 							</button>
 						{/if}
 						{#if $config?.features?.enable_calendar_caldav}
@@ -549,7 +564,14 @@
 								}}
 							>
 								<Link className="size-3.5" />
-								<span class="flex-1 text-start">{$i18n.t('Add CalDAV account…')}</span>
+								<Tooltip
+									as="span"
+									content={$i18n.t('Add CalDAV account…')}
+									placement="top-start"
+									className="min-w-0 flex-1 truncate text-start"
+								>
+									{$i18n.t('Add CalDAV account…')}
+								</Tooltip>
 							</button>
 						{/if}
 					</DropdownMenu>

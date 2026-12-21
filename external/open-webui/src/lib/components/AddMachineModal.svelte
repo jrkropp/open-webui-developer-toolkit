@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
@@ -56,6 +57,8 @@
 	let forwardCookies = false;
 	let chatUploads = 'filesystem';
 	let workingDirectoryContext = true;
+	let contentExtraction = false;
+	let openWebUIAccess = false;
 	let userShellTools = 'auto';
 	let path = '/openapi.json';
 	let serverType: string | null = null;
@@ -148,7 +151,7 @@
 		target = 'url';
 		localDefaults = null;
 		if (allowLocal && !connection) {
-			getLocalMachineDefaults(localStorage.token)
+			getLocalMachineDefaults(getAccessToken())
 				.then((defaults) => {
 					localDefaults = defaults;
 					if (initialTarget === 'local' && !defaults.added) target = 'local';
@@ -156,6 +159,8 @@
 				.catch(() => {});
 		}
 		workingDirectoryContext = connection?.config?.working_directory_context ?? true;
+		contentExtraction = connection?.config?.content_extraction ?? false;
+		openWebUIAccess = connection?.config?.open_webui_access ?? false;
 		userShellTools = connection?.config?.user_shell_tools ?? 'auto';
 		error = '';
 		signIn = 'password';
@@ -235,6 +240,8 @@
 			...(connection?.config ?? {}),
 			chat_uploads: chatUploads,
 			working_directory_context: workingDirectoryContext,
+			content_extraction: contentExtraction,
+			open_webui_access: openWebUIAccess,
 			user_shell_tools: userShellTools
 		};
 		delete result.contexts;
@@ -245,8 +252,7 @@
 		busy = true;
 		error = '';
 		try {
-			const type = (await verifyMachineConnection(localStorage.token, { url, key, auth_type }))
-				.type;
+			const type = (await verifyMachineConnection(getAccessToken(), { url, key, auth_type })).type;
 			if (!type) throw new Error('Failed to connect to the machine');
 			serverType = type;
 			if (announce) toast.success($i18n.t('Server connection verified'));
@@ -267,7 +273,7 @@
 				managed &&
 				(startDir.trim() !== (managed.start_dir ?? '') || flags.trim() !== (managed.flags ?? ''))
 			) {
-				await configureMachine(localStorage.token, connection.id, {
+				await configureMachine(getAccessToken(), connection.id, {
 					start_dir: startDir.trim(),
 					flags: flags.trim()
 				});
@@ -316,7 +322,7 @@
 	const checkHost = () =>
 		run(async () => {
 			if (!sshTarget) throw new Error($i18n.t('Use ssh://user@host or ssh://user@host:port'));
-			hostKey = await probeSSHMachine(localStorage.token, sshTarget);
+			hostKey = await probeSSHMachine(getAccessToken(), sshTarget);
 			sshPhase = 'fingerprint';
 		});
 	// 2. Log in once with the password or private key to add Open WebUI's key, then install.
@@ -324,13 +330,13 @@
 	const authorize = () =>
 		run(async () => {
 			if (!sshTarget || !hostKey) return;
-			keypair ??= await createSSHKeypair(localStorage.token);
+			keypair ??= await createSSHKeypair(getAccessToken());
 			if (signIn === 'manual') {
 				sshPhase = 'authorize';
 				return;
 			}
 			try {
-				await installSSHKey(localStorage.token, {
+				await installSSHKey(getAccessToken(), {
 					...sshTarget,
 					host_key: hostKey.host_key,
 					id: keypair.id,
@@ -355,7 +361,7 @@
 		if (!sshTarget || !hostKey || !keypair) return;
 		const machine = keypair;
 		await install(machine.id, 'ssh', () =>
-			installSSHMachine(localStorage.token, {
+			installSSHMachine(getAccessToken(), {
 				...sshTarget!,
 				host_key: hostKey!.host_key,
 				id: machine.id,
@@ -371,7 +377,7 @@
 	async function startLocalInstall() {
 		const machineId = `m_${uuidv4().replace(/-/g, '').slice(0, 8)}`;
 		await install(machineId, 'local', () =>
-			installLocalMachine(localStorage.token, {
+			installLocalMachine(getAccessToken(), {
 				id: machineId,
 				name: name.trim(),
 				version: openTerminalVersion.trim() || 'latest',
@@ -427,7 +433,7 @@
 	// Existing machines Open WebUI installed (SSH or this computer)
 	// Show what the machine has now: its version, packages, and any warning.
 	async function refreshManaged() {
-		const res = await getMachineConnections(localStorage.token).catch(() => null);
+		const res = await getMachineConnections(getAccessToken()).catch(() => null);
 		const updated = res?.MACHINE_CONNECTIONS?.find((c: any) => c.id === connection.id);
 		if (updated?.ssh) connection = { ...connection, ssh: updated.ssh };
 		if (updated?.local) connection = { ...connection, local: updated.local };
@@ -445,7 +451,7 @@
 				await refreshManaged();
 			});
 			try {
-				await upgradeMachine(localStorage.token, connection.id, {
+				await upgradeMachine(getAccessToken(), connection.id, {
 					version: openTerminalVersion.trim() || 'latest',
 					...(sshMachine ? installForm : {})
 				});
@@ -467,7 +473,7 @@
 				if (ok) await refreshManaged();
 			});
 			try {
-				await installMachinePackages(localStorage.token, connection.id, installForm);
+				await installMachinePackages(getAccessToken(), connection.id, installForm);
 			} catch (e) {
 				stopListening?.();
 				installingPackages = false;
@@ -476,12 +482,12 @@
 		});
 	const restart = () =>
 		run(async () => {
-			await restartMachine(localStorage.token, connection.id);
+			await restartMachine(getAccessToken(), connection.id);
 			toast.success($i18n.t('Machine restarted'));
 		});
 	const toggleLogs = () =>
 		run(async () => {
-			logs = logs === null ? (await getMachineLogs(localStorage.token, connection.id)).logs : null;
+			logs = logs === null ? (await getMachineLogs(getAccessToken(), connection.id)).logs : null;
 			await tick();
 			if (logsElement) logsElement.scrollTop = logsElement.scrollHeight; // show the newest lines
 		});
@@ -489,7 +495,7 @@
 		run(async () => {
 			if (managed) {
 				try {
-					await removeMachine(localStorage.token, connection.id, force);
+					await removeMachine(getAccessToken(), connection.id, force);
 				} catch (e) {
 					if (force) throw e;
 					showForceDelete = true;
@@ -755,6 +761,9 @@
 				{#if logs !== null}
 					<pre
 						bind:this={logsElement}
+						tabindex="0"
+						role="region"
+						aria-label={$i18n.t('Logs')}
 						class="mt-2 max-h-48 overflow-auto whitespace-pre rounded-lg bg-base-50 p-2 font-mono text-[0.6875rem] leading-relaxed text-base-600 dark:bg-base-850 dark:text-base-400">{logs ||
 							$i18n.t('No logs yet.')}</pre>
 				{/if}
@@ -796,7 +805,9 @@
 					</div>
 				{:else if packagesResult || managed?.warning}
 					<pre
-						role={packagesResult?.failed ? 'alert' : undefined}
+						tabindex="0"
+						role={packagesResult?.failed ? 'alert' : 'region'}
+						aria-label={$i18n.t('Output')}
 						class="max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs {packagesResult &&
 						!packagesResult.failed
 							? 'text-base-500'
@@ -980,6 +991,44 @@
 						bind:state={workingDirectoryContext}
 					/>
 				</div>
+				<div class="flex items-center justify-between gap-3">
+					<div>
+						<label for="open-webui-access" class="text-xs font-medium"
+							>{$i18n.t('Open WebUI Access')}</label
+						>
+						<p class="text-xs text-base-500">
+							{#if openWebUIAccess}
+								{$i18n.t('Commands and coding agents on the machine can use Open WebUI as you.')}
+							{:else}
+								{$i18n.t('Commands and coding agents on the machine cannot reach Open WebUI.')}
+							{/if}
+						</p>
+					</div>
+					<Switch
+						id="open-webui-access"
+						ariaLabel={$i18n.t('Open WebUI Access')}
+						bind:state={openWebUIAccess}
+					/>
+				</div>
+				{#if openWebUIAccess}
+					<div class="flex items-center justify-between gap-3">
+						<div>
+							<label for="content-extraction" class="text-xs font-medium"
+								>{$i18n.t('Content Extraction')}</label
+							>
+							<p class="text-xs text-base-500">
+								{$i18n.t(
+									'Read documents with the Content Extraction Engine from Documents settings.'
+								)}
+							</p>
+						</div>
+						<Switch
+							id="content-extraction"
+							ariaLabel={$i18n.t('Content Extraction')}
+							bind:state={contentExtraction}
+						/>
+					</div>
+				{/if}
 				<div class="flex items-center justify-between gap-3">
 					<div>
 						<label for="user-shell-tools" class="text-xs font-medium"

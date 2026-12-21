@@ -18,6 +18,8 @@
 	export let onClose: () => void;
 	export let onSelect: (item: InboxItem) => Promise<void>;
 	const i18n = getContext<any>('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('Notification')
 	let items: InboxItem[] = [];
 	let cursor: string | null = null;
 	let loading = true;
@@ -182,14 +184,15 @@
 					{#if item.is_new}
 						<span
 							class="absolute -bottom-0.5 -end-0.5 size-1.5 rounded-full bg-sky-500 ring-2 ring-base-50 dark:bg-sky-400 dark:ring-base-950"
+							role="img"
 							aria-label={$i18n.t('New')}
 						></span>
 					{/if}
 				</span>
 				<div class="min-w-0 flex-1">
-					<div class="flex items-start gap-1.5">
+					<div class="flex flex-wrap items-start gap-x-1.5">
 						<span
-							class="min-w-0 flex-1 line-clamp-2 break-words text-xs leading-[1.125rem] text-base-800 dark:text-base-200"
+							class="min-w-0 grow basis-[min-content] line-clamp-2 break-normal break-words text-xs leading-[1.125rem] text-base-800 dark:text-base-200"
 						>
 							{$i18n.t(inboxLabels[item.event_type] ?? 'Notification', {
 								name: item.actor?.name ?? $i18n.t('Unknown User'),

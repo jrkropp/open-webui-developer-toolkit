@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken, clearAccessToken } from '$lib/stores/session';
 	import { getBackendConfig, getModels } from '$lib/apis';
 	import { getAdminConfig, updateAdminConfig } from '$lib/apis/auths';
 	import { getChatConfig, updateChatConfig } from '$lib/apis/chats';
@@ -81,9 +82,12 @@
 		ENABLE_CHANNELS: $i18n.t('settings.admin.general.channels.label'),
 		ENABLE_TEAMS: $i18n.t('settings.admin.general.teams.label'),
 		ENABLE_TASKS: $i18n.t('settings.admin.general.tasks.label'),
+		ENABLE_CANVAS: $i18n.t('settings.admin.general.canvas.label'),
+		ENABLE_ARTIFACTS: $i18n.t('settings.admin.general.artifacts.label'),
 		ENABLE_ENCRYPTED_CHANNELS: $i18n.t('settings.admin.general.encryptedChannels.label'),
 		CHANNEL_MODEL_RESPONSE_MODE: $i18n.t('settings.admin.general.modelResponseMode.label'),
 		ENABLE_APPS: $i18n.t('settings.admin.general.apps.label'),
+		ENABLE_TETHER: $i18n.t('settings.admin.general.tether.label'),
 		ENABLE_CALENDAR: $i18n.t('settings.admin.general.calendar.label'),
 		ENABLE_CALENDAR_SUBSCRIPTIONS: $i18n.t('settings.admin.general.calendarSubscriptions.label'),
 		ENABLE_CALENDAR_PUBLISHING: $i18n.t('settings.admin.general.calendarPublishing.label'),
@@ -196,7 +200,7 @@
 		saving = true;
 		try {
 			const [res, updatedChatConfig] = await Promise.all([
-				updateAdminConfig(localStorage.token, {
+				updateAdminConfig(getAccessToken(), {
 					...adminConfig,
 					SKILL_CONTENT_MAX_CHARS: adminConfig.SKILL_CONTENT_MAX_CHARS ?? null,
 					SKILL_PREVIEW_MAX_CHARS: adminConfig.SKILL_PREVIEW_MAX_CHARS ?? null,
@@ -204,7 +208,7 @@
 					TOOL_OUTPUT_MAX_CHARS: adminConfig.TOOL_OUTPUT_MAX_CHARS ?? null,
 					AUTOMATION_CODE_TIMEOUT: adminConfig.AUTOMATION_CODE_TIMEOUT || null
 				}),
-				updateChatConfig(localStorage.token, {
+				updateChatConfig(getAccessToken(), {
 					...chatConfig,
 					TOOL_SEARCH_ALWAYS_LOADED: toolSearchAlwaysLoaded
 						.split(',')
@@ -214,7 +218,7 @@
 			]);
 			if (!res) throw new Error($i18n.t('Failed to update settings'));
 			if (res.sessions_revoked) {
-				localStorage.removeItem('token');
+				clearAccessToken();
 				window.location.href = '/auth?state=logout&form=signin';
 				return;
 			}
@@ -241,10 +245,10 @@
 	onMount(async () => {
 		try {
 			[adminConfig, chatConfig, workspaceModels, baseModels] = await Promise.all([
-				getAdminConfig(localStorage.token),
-				getChatConfig(localStorage.token),
-				getBaseModels(localStorage.token),
-				getModels(localStorage.token)
+				getAdminConfig(getAccessToken()),
+				getChatConfig(getAccessToken()),
+				getBaseModels(getAccessToken()),
+				getModels(getAccessToken())
 			]);
 			toolSearchAlwaysLoaded = (chatConfig.TOOL_SEARCH_ALWAYS_LOADED ?? []).join(', ');
 			readChatConfigMetadata();
@@ -330,6 +334,20 @@
 					<Switch bind:state={adminConfig.ENABLE_TASKS} ariaLabelledbyId={labelId} />
 				</AdminSettingRow>
 				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.canvas.label')}
+					description={$i18n.t('settings.admin.general.canvas.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_CANVAS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.artifacts.label')}
+					description={$i18n.t('settings.admin.general.artifacts.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_ARTIFACTS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				<AdminSettingRow
 					label={$i18n.t('settings.admin.general.userStatus.label')}
 					description={$i18n.t('settings.admin.general.userStatus.description')}
 					let:labelId
@@ -411,6 +429,13 @@
 					let:labelId
 				>
 					<Switch bind:state={adminConfig.ENABLE_APPS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.tether.label')}
+					description={$i18n.t('settings.admin.general.tether.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_TETHER} ariaLabelledbyId={labelId} />
 				</AdminSettingRow>
 			</AdminSettingSection>
 

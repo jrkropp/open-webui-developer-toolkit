@@ -286,11 +286,11 @@ class KnowledgeTable:
                     if query_key:
                         stmt = stmt.filter(
                             or_(
-                                Knowledge.name.ilike(f'%{query_key}%'),
-                                Knowledge.description.ilike(f'%{query_key}%'),
-                                User.name.ilike(f'%{query_key}%'),
-                                User.email.ilike(f'%{query_key}%'),
-                                User.username.ilike(f'%{query_key}%'),
+                                Knowledge.name.icontains(query_key, autoescape=True),
+                                Knowledge.description.icontains(query_key, autoescape=True),
+                                User.name.icontains(query_key, autoescape=True),
+                                User.email.icontains(query_key, autoescape=True),
+                                User.username.icontains(query_key, autoescape=True),
                             )
                         )
 
@@ -311,13 +311,16 @@ class KnowledgeTable:
                             )
                         )
 
+                    if filter.get('owner_ids'):
+                        stmt = stmt.filter(Knowledge.user_id.in_(filter['owner_ids']))
+
                     stmt = AccessGrants.has_permission_filter(
                         db=db,
                         query=stmt,
                         DocumentModel=Knowledge,
                         filter=filter,
                         resource_type='knowledge',
-                        permission='read',
+                        permission=filter.get('permission', 'read'),
                     )
 
                 order_by = (filter or {}).get('order_by')
@@ -373,7 +376,12 @@ class KnowledgeTable:
 
             # Stores from connections are listed live, so they join the first page, not the query.
             filter = filter or {}
-            if not skip and filter.get('view_option') != 'created' and filter.get('source') != 'local':
+            if (
+                not skip
+                and filter.get('view_option') != 'created'
+                and filter.get('source') != 'local'
+                and filter.get('permission') != 'write'
+            ):
                 from open_webui.retrieval.external import list_virtual_knowledge
 
                 virtual = await list_virtual_knowledge(filter.get('user_id'), filter.get('query'))
@@ -426,11 +434,11 @@ class KnowledgeTable:
                             content_text = File.data['content'].as_string()
                             content_text = func.substr(content_text, 1, FILE_CONTENT_SEARCH_MAX_CHARS)
                             search_filter = or_(
-                                File.filename.ilike(f'%{q}%'),
-                                content_text.ilike(f'%{q}%'),
+                                File.filename.icontains(q, autoescape=True),
+                                content_text.icontains(q, autoescape=True),
                             )
                         else:
-                            search_filter = File.filename.ilike(f'%{q}%')
+                            search_filter = File.filename.icontains(q, autoescape=True)
                         stmt = stmt.filter(search_filter)
 
                 # Order by file changes
@@ -534,6 +542,13 @@ class KnowledgeTable:
         except Exception:
             return None
 
+    async def get_knowledge_names_by_ids(self, ids: list[str], db: Optional[AsyncSession] = None) -> dict[str, str]:
+        if not ids:
+            return {}
+        async with get_async_db_context(db) as db:
+            result = await db.execute(select(Knowledge.id, Knowledge.name).filter(Knowledge.id.in_(ids)))
+            return dict(result.all())
+
     async def get_knowledges_by_file_id(self, file_id: str, db: Optional[AsyncSession] = None) -> list[KnowledgeModel]:
         try:
             async with get_async_db_context(db) as db:
@@ -596,12 +611,12 @@ class KnowledgeTable:
                             content_text = func.substr(content_text, 1, FILE_CONTENT_SEARCH_MAX_CHARS)
                             stmt = stmt.filter(
                                 or_(
-                                    File.filename.ilike(f'%{query_key}%'),
-                                    content_text.ilike(f'%{query_key}%'),
+                                    File.filename.icontains(query_key, autoescape=True),
+                                    content_text.icontains(query_key, autoescape=True),
                                 )
                             )
                         else:
-                            stmt = stmt.filter(File.filename.ilike(f'%{query_key}%'))
+                            stmt = stmt.filter(File.filename.icontains(query_key, autoescape=True))
 
                     view_option = filter.get('view_option')
                     if view_option == 'created':
@@ -1238,6 +1253,24 @@ class KnowledgeTable:
             except Exception as e:
                 log.exception(e)
                 return False
+
+    async def get_owners(self, filter: dict, db: AsyncSession | None = None) -> list[dict]:
+        """Who owns the knowledge bases the workspace list shows, for its owner filter."""
+        async with get_async_db_context(db) as db:
+            ids = AccessGrants.has_permission_filter(
+                db=db,
+                query=select(Knowledge.id),
+                DocumentModel=Knowledge,
+                filter=filter,
+                resource_type='knowledge',
+                permission='read',
+            )
+            result = await db.execute(
+                select(User.id, User.name)
+                .where(User.id.in_(select(Knowledge.user_id).where(Knowledge.id.in_(ids))))
+                .order_by(func.lower(User.name))
+            )
+            return [dict(row) for row in result.mappings()]
 
 
 Knowledges = KnowledgeTable()

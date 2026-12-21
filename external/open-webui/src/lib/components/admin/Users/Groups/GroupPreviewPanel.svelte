@@ -1,18 +1,22 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext } from 'svelte';
 	import { getGroupPreview } from '$lib/apis/groups';
+	import { getUserPreview } from '$lib/apis/users';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import TeamItemIcon from '$lib/components/teams/TeamItemIcon.svelte';
 
 	const i18n = getContext<import('svelte/store').Writable<import('i18next').i18n>>('i18n');
 
 	export let groupId: string = '';
+	// Or one user's access, across all their groups.
+	export let userId: string = '';
 
 	let loading = true;
 	let preview: any = null;
 	let error: string = '';
 
-	$: if (groupId) {
+	$: if (groupId || userId) {
 		loadPreview();
 	}
 
@@ -20,7 +24,9 @@
 		loading = true;
 		error = '';
 		try {
-			preview = await getGroupPreview(localStorage.token, groupId);
+			preview = userId
+				? await getUserPreview(getAccessToken(), userId)
+				: await getGroupPreview(getAccessToken(), groupId);
 		} catch (e) {
 			error = String(e);
 		} finally {

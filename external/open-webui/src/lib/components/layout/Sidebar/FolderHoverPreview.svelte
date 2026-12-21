@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import { LinkPreview } from 'bits-ui';
 	import {
@@ -9,6 +10,7 @@
 		type FolderDetails
 	} from '$lib/stores/folderStates';
 	import { machines, models } from '$lib/stores';
+	import { modelNameFromId } from '$lib/utils/machines';
 	import Emoji from '$lib/components/common/Emoji.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import FolderIcon from '$lib/components/icons/Folder.svelte';
@@ -32,7 +34,7 @@
 	$: total = $folderStates[folder.id]?.chatPages[folderChatPageKey()]?.total ?? null;
 
 	$: modelNames = (details?.data?.model_ids ?? []).map(
-		(id) => ($models ?? []).find((model) => model.id === id)?.name ?? id
+		(id) => ($models ?? []).find((model) => model.id === id)?.name ?? modelNameFromId(id)
 	);
 	$: files = details?.data?.files ?? [];
 	$: machineName = folder.machine_id
@@ -41,8 +43,8 @@
 
 	onMount(async () => {
 		await Promise.all([
-			loadFolderDetails(localStorage.token, folder.id).catch(() => null),
-			loadFolderChatPage(localStorage.token, folder.id).catch(() => null)
+			loadFolderDetails(getAccessToken(), folder.id).catch(() => null),
+			loadFolderChatPage(getAccessToken(), folder.id).catch(() => null)
 		]);
 		loading = false;
 	});

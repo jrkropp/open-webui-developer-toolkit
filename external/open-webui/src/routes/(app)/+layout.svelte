@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasSession, getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { onMount, tick, getContext, setContext } from 'svelte';
 	import type { AppLayoutContext } from '$lib/types';
@@ -44,19 +45,17 @@
 		mobile,
 		chatId,
 		chats,
-		folders,
-		refreshActivity,
-		refreshActiveFolders
+		folders
 	} from '$lib/stores';
 
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Chat from '$lib/components/chat/Chat.svelte';
 	import { pageTabKey } from '$lib/components/chat/Tabs/tabs';
+	import SettingsModal from '$lib/components/chat/SettingsModal.svelte';
 	import ChangelogModal from '$lib/components/ChangelogModal.svelte';
 	import UserProfileModal from '$lib/components/UserProfileModal.svelte';
 	import AccountPending from '$lib/components/layout/Overlay/AccountPending.svelte';
 	import UpdateInfoToast from '$lib/components/layout/UpdateInfoToast.svelte';
-	import SettingsModal from '$lib/components/chat/SettingsModal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { loadKeybindings, matchKeybinding, Shortcut } from '$lib/shortcuts';
 	import { canUseTemporaryChats } from '$lib/utils/settings-access';
@@ -69,10 +68,8 @@
 		openProfile: (userId) => (profileUserId = userId)
 	});
 
+	let ready = false;
 	let loaded = false;
-	// Settings (including the admin panels) mount on first open, then stay mounted.
-	let settingsRequested = false;
-	$: if ($showSettings) settingsRequested = true;
 	$: routeHasTabs = [
 		'/(app)',
 		'/(app)/c/[id]',
@@ -94,7 +91,7 @@
 	};
 
 	const setUserSettings = async (cb?: () => Promise<void>) => {
-		const userSettings = await getUserSettings(localStorage.token);
+		const userSettings = await getUserSettings(getAccessToken());
 
 		if (userSettings?.ui) {
 			settings.set(userSettings.ui);
@@ -110,7 +107,7 @@
 	};
 
 	const setModels = async () => {
-		models.set(await getModels(localStorage.token));
+		models.set(await getModels(getAccessToken()));
 	};
 
 	const refreshMachines = async () => {
@@ -119,32 +116,45 @@
 			return;
 		}
 		const userId = $user?.id;
-		if (!userId || !localStorage.token) return;
-		const systemMachines = await getMachines(localStorage.token);
+		if (!userId || !hasSession()) return;
+		const systemMachines = await getMachines(getAccessToken());
 		if ($user?.id !== userId || !$config?.features?.enable_tool_servers) return;
 		machines.set(
 			systemMachines.map((machine) => ({
 				...machine,
 				url: `${WEBUI_API_BASE_URL}/machines/${machine.id}`,
-				key: localStorage.token
+				key: getAccessToken()
 			}))
 		);
 	};
 
 	const setBanners = async () => {
-		const bannersData = await getBanners(localStorage.token);
+		const bannersData = await getBanners(getAccessToken());
 		banners.set(bannersData);
 	};
 
 	const setTools = async () => {
-		const toolsData = await getTools(localStorage.token);
+		const toolsData = await getTools(getAccessToken());
 		tools.set(toolsData);
 	};
 
 	const refreshAccess = async () => {
-		if (!localStorage.token) return;
+		if (!hasSession()) return;
 		try {
-			user.set(await getSessionUser(localStorage.token));
+			const sessionUser = await getSessionUser(getAccessToken());
+			if (!sessionUser || !hasSession()) return;
+
+			const hadAccess = ['user', 'admin'].includes($user?.role);
+			const hasAccess = ['user', 'admin'].includes(sessionUser.role);
+			if (hadAccess !== hasAccess) {
+				location.href = '/';
+				return;
+			}
+
+			user.set(sessionUser);
+			if (!hasAccess) {
+				return;
+			}
 			if (
 				$user?.role !== 'admin' &&
 				$user?.permissions?.chat?.temporary &&
@@ -158,8 +168,8 @@
 				setModels(),
 				setTools(),
 				refreshMachines(),
-				getSkills(localStorage.token).then((value) => skills.set(value)),
-				getFolders(localStorage.token)
+				getSkills(getAccessToken()).then((value) => skills.set(value)),
+				getFolders(getAccessToken())
 					.catch(() => [])
 					.then((value) => folders.set(value))
 			]);
@@ -251,6 +261,11 @@
 	$: onSettingsEntry(!!$page.state.settings);
 	const onSettingsEntry = (entry: boolean) => {
 		if (entry === settingsEntry) return;
+		// A page that was still loading when settings opened has now arrived under it: stay open.
+		if (!entry && $showSettings && parseSettingsPath(location.pathname)) {
+			replaceState('', { ...$page.state, settings: true });
+			return;
+		}
 		settingsEntry = entry;
 		if (!entry) {
 			// Left the settings entry: Back, or the step back taken when settings closed.
@@ -280,7 +295,8 @@
 
 	// Following a link out of settings keeps the settings entry behind it in history.
 	beforeNavigate((navigation) => {
-		if (navigation.type !== 'popstate' && settingsEntry) leavingSettings = true;
+		if (navigation.type !== 'popstate' && !navigation.willUnload && settingsEntry)
+			leavingSettings = true;
 	});
 	afterNavigate(() => {
 		leavingSettings = false;
@@ -324,6 +340,7 @@
 			await gotoAuth();
 			return;
 		}
+		ready = true;
 		if (!['user', 'admin'].includes($user?.role)) {
 			return;
 		}
@@ -332,22 +349,19 @@
 		// Requested beside settings. The page is drawn once settings are in;
 		// each of these shows up when it arrives.
 		void setBanners().catch((e) => console.error('Failed to load banners:', e));
-		// The new-chat page lists these under the composer; started now so they're in before it draws.
-		void refreshActivity(localStorage.token);
-		void refreshActiveFolders(localStorage.token);
 		const lists = Promise.all([
 			setTools().catch((e) => console.error('Failed to load tools:', e)),
 			refreshMachines().catch((e) => console.error('Failed to load machines:', e)),
 			// The chat needs these to apply a model's defaults; without them here it
 			// fetches them one after the other during set-up.
-			getFunctions(localStorage.token)
+			getFunctions(getAccessToken())
 				.then((value) => functions.set(value))
 				.catch((e) => console.error('Failed to load functions:', e)),
-			getSkills(localStorage.token)
+			getSkills(getAccessToken())
 				.then((value) => skills.set(value))
 				.catch((e) => console.error('Failed to load skills:', e))
 		]);
-		const modelList = getModels(localStorage.token).catch((e) => {
+		const modelList = getModels(getAccessToken()).catch((e) => {
 			console.error('Failed to load models:', e);
 			// Loaded, with nothing to list: null would mean the list is still on its way.
 			return [];
@@ -504,8 +518,10 @@
 		const storedMachineId = localStorage.selectedMachineId ?? localStorage.selectedTerminalId;
 		delete localStorage.selectedTerminalId;
 		if (storedMachineId) localStorage.selectedMachineId = storedMachineId;
+		// Older tabs could save a missing machine as "undefined".
+		if (localStorage.selectedMachineId === 'undefined') delete localStorage.selectedMachineId;
 		selectedMachineId.set(
-			$config?.features?.enable_tool_servers ? (storedMachineId ?? null) : null
+			$config?.features?.enable_tool_servers ? (localStorage.selectedMachineId ?? null) : null
 		);
 
 		// Set last: the chat sets itself up once the model list is in, and that set-up
@@ -520,12 +536,12 @@
 		void openSettingsFromUrl();
 	}
 
-	$: if (loaded && ($user === undefined || $user === null)) {
+	$: if (ready && ($user === undefined || $user === null)) {
 		void gotoAuth();
 	}
 
 	const checkForVersionUpdates = async () => {
-		version = await getVersionUpdates(localStorage.token).catch((error) => {
+		version = await getVersionUpdates(getAccessToken()).catch((error) => {
 			return {
 				current: WEBUI_VERSION,
 				latest: null
@@ -534,9 +550,7 @@
 	};
 </script>
 
-{#if settingsRequested}
-	<SettingsModal bind:show={$showSettings} onTabChange={syncSettingsUrl} />
-{/if}
+<SettingsModal bind:show={$showSettings} onTabChange={syncSettingsUrl} />
 <ChangelogModal bind:show={$showChangelog} />
 <UserProfileModal bind:userId={profileUserId} />
 
@@ -563,7 +577,7 @@
 				<Sidebar />
 
 				{#if loaded}
-					<main class="contents">
+					<main class="contents" inert={$mobile && $showSidebar}>
 						<div id="main-content" tabindex="-1" class="sr-only start-0 top-0"></div>
 						{#if routeHasTabs || usePageTabs}
 							<Chat

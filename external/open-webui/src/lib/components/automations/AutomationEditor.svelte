@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getPageContext } from '$lib/utils/page';
 	const { goto, url: pageUrl, tab: pageTab } = getPageContext();
 
@@ -27,6 +28,7 @@
 		config,
 		folders,
 		mobile,
+		settings,
 		showSidebar,
 		socket,
 		user,
@@ -229,7 +231,7 @@
 		if (!machineId || target !== 'chat' || automation.user_id !== $user?.id) return;
 		try {
 			const available = await getAutomationModels(
-				localStorage.token,
+				getAccessToken(),
 				machineId,
 				cwd.trim(),
 				automation.id
@@ -300,7 +302,7 @@
 						: dayjs(expiresAt).valueOf() * 1_000_000
 					: null
 			};
-			await updateAutomationById(localStorage.token, automation.id, form);
+			await updateAutomationById(getAccessToken(), automation.id, form);
 			await editSavedHandler();
 			await resetFields(automation);
 			toast.success($i18n.t('Automation updated'));
@@ -344,7 +346,7 @@
 		try {
 			const response = await fetch(
 				`${WEBUI_API_BASE_URL}/automations/${encodeURIComponent(automation.id)}/runs/${encodeURIComponent(id)}`,
-				{ headers: { Authorization: `Bearer ${localStorage.token}` } }
+				{ headers: { ...(getAccessToken() && { Authorization: `Bearer ${getAccessToken()}` }) } }
 			);
 			if (!response.ok) throw new Error($i18n.t('Run not found'));
 			const run = await response.json();
@@ -366,14 +368,14 @@
 
 	const ensureFolders = async () => {
 		if (foldersLoaded || ($folders ?? []).length > 0) return;
-		const res = await getFolders(localStorage.token).catch(() => null);
+		const res = await getFolders(getAccessToken()).catch(() => null);
 		if (res) folders.set(res);
 		foldersLoaded = true;
 	};
 
 	const ensureChannels = async () => {
 		if (channelsLoaded || ($channels ?? []).length > 0) return;
-		const res = await getChannels(localStorage.token).catch(() => null);
+		const res = await getChannels(getAccessToken()).catch(() => null);
 		if (res) channels.set(res);
 		channelsLoaded = true;
 	};
@@ -420,7 +422,7 @@
 
 	const toggleHandler = async () => {
 		const previousState = automation.is_active;
-		const res = await toggleAutomationById(localStorage.token, automation.id).catch((err) => {
+		const res = await toggleAutomationById(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -449,7 +451,7 @@
 	};
 
 	const regenerateHookUrlHandler = async () => {
-		const res = await regenerateAutomationToken(localStorage.token, automation.id).catch((err) => {
+		const res = await regenerateAutomationToken(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -461,12 +463,10 @@
 
 	const run = async (variables?: Record<string, any>) => {
 		loading = true;
-		const res = await runAutomationById(localStorage.token, automation.id, variables).catch(
-			(err) => {
-				toast.error(`${err}`);
-				return null;
-			}
-		);
+		const res = await runAutomationById(getAccessToken(), automation.id, variables).catch((err) => {
+			toast.error(`${err}`);
+			return null;
+		});
 		if (res) {
 			automation = res;
 			toast.success($i18n.t('Automation triggered'));
@@ -476,7 +476,7 @@
 	};
 
 	const editSavedHandler = async () => {
-		const updated = await getAutomationById(localStorage.token, automation.id).catch((err) => {
+		const updated = await getAutomationById(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -489,7 +489,7 @@
 	};
 
 	const deleteHandler = async () => {
-		const res = await deleteAutomationById(localStorage.token, automation.id).catch((err) => {
+		const res = await deleteAutomationById(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -512,7 +512,7 @@
 		try {
 			const fetchedRuns =
 				(await getAutomationRuns(
-					localStorage.token,
+					getAccessToken(),
 					automation.id,
 					runsPage * RUNS_PAGE_SIZE,
 					// One extra row tells us whether another page exists without an empty "Show more".
@@ -568,7 +568,7 @@
 		showPrompt = !prompt.trim();
 		await ensureFolders();
 		await ensureChannels();
-		machines = await getMachines(localStorage.token).catch(() => []);
+		machines = await getMachines(getAccessToken()).catch(() => []);
 		await loadRuns();
 	});
 
@@ -616,7 +616,7 @@
 		onChange={async () => {
 			try {
 				automation = await updateAutomationAccessGrants(
-					localStorage.token,
+					getAccessToken(),
 					automation.id,
 					accessGrants
 				);
@@ -671,7 +671,9 @@
 				<div class="w-full min-w-0 flex items-center">
 					<Tooltip content={$i18n.t('Back')} className="flex shrink-0 ms-px md:-ms-1">
 						<button
-							class="flex h-6 w-4 items-center justify-center rounded-md text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
+							class="flex h-6 {($settings?.highContrastMode ?? false)
+								? 'w-6'
+								: 'w-4'} items-center justify-center rounded-md text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
 							aria-label={$i18n.t('Back')}
 							type="button"
 							on:click={() => goto('/automations')}
@@ -786,7 +788,7 @@
 								<Dropdown bind:show={showActionTypeMenu} align="start" sideOffset={4}>
 									<button
 										type="button"
-										aria-label={$i18n.t('Action')}
+										aria-label={`${$i18n.t('Action')}: ${action_type === 'code' ? $i18n.t('Code') : $i18n.t('Prompt')}`}
 										class="flex w-fit min-w-0 items-center text-start text-xs font-normal leading-6 text-base-700 dark:text-base-300"
 									>
 										{action_type === 'code' ? $i18n.t('Code') : $i18n.t('Prompt')}
@@ -796,6 +798,8 @@
 											{#each actionTypes as value (value)}
 												<button
 													type="button"
+													role="menuitemradio"
+													aria-checked={action_type === value}
 													class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
 													on:click={() => {
 														action_type = value;
@@ -848,7 +852,9 @@
 								></div>
 								<button
 									type="button"
-									class="absolute bottom-0 left-1/2 -translate-x-1/2 text-xs text-base-500 transition hover:text-base-700 dark:hover:text-base-300"
+									class="absolute {($settings?.highContrastMode ?? false)
+										? 'inline-flex min-h-6 items-center px-1.5'
+										: ''} bottom-0 left-1/2 -translate-x-1/2 text-xs text-base-500 transition hover:text-base-700 dark:hover:text-base-300"
 									on:click={() => (showCode = true)}>{$i18n.t('Expand')}</button
 								>
 							{/if}
@@ -897,7 +903,9 @@
 								></div>
 								<button
 									type="button"
-									class="absolute bottom-0 left-1/2 -translate-x-1/2 text-xs text-base-500 transition hover:text-base-700 dark:hover:text-base-300"
+									class="absolute {($settings?.highContrastMode ?? false)
+										? 'inline-flex min-h-6 items-center px-1.5'
+										: ''} bottom-0 left-1/2 -translate-x-1/2 text-xs text-base-500 transition hover:text-base-700 dark:hover:text-base-300"
 									on:click={() => (showPrompt = true)}>{$i18n.t('Expand')}</button
 								>
 							</div>
@@ -972,7 +980,7 @@
 
 						<div class={rowClass}>
 							<span class={labelClass}
-								><Icon name="terminal" size={12} class="shrink-0" />{$i18n.t('Machine')}</span
+								><Icon name="terminal" class="size-3 shrink-0" />{$i18n.t('Machine')}</span
 							>
 							<div class="min-w-0 flex-1" inert={!canEdit || undefined}>
 								<MachineDropdown
@@ -995,7 +1003,7 @@
 							{#if action_type === 'code' && automation.data.action.type === 'code'}
 								<div class={rowClass}>
 									<span class={labelClass}
-										><Icon name="tools" size={12} class="shrink-0" />{$i18n.t('Tools')}</span
+										><Icon name="tools" class="size-3 shrink-0" />{$i18n.t('Tools')}</span
 									>
 									<span class="min-w-0 truncate {valueClass}"
 										>{automation.data.action.tools
@@ -1108,10 +1116,19 @@
 		{#if selectedTab === 'runs'}
 			<section class="mx-1 pb-1">
 				<div class="mb-1 flex h-7 items-center gap-1">
+					<div class="sr-only" aria-live="polite" aria-atomic="true">
+						{#if (runsQuery || runsStatus) && !runsLoading}
+							{visibleRuns.length === 0
+								? $i18n.t('No results found')
+								: visibleRuns.length === 1
+									? $i18n.t('1 item')
+									: $i18n.t('{{count}} items', { count: visibleRuns.length })}
+						{/if}
+					</div>
 					<label
 						class="flex h-full min-w-0 flex-1 items-center gap-2 text-base-400 dark:text-base-500"
 					>
-						<Icon name="search" size={14} class="shrink-0" />
+						<Icon name="search" class="size-3.5 shrink-0" />
 						<input
 							bind:this={searchInput}
 							class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -1187,7 +1204,7 @@
 					<Dropdown bind:show={runsSortMenuOpen} align="end" sideOffset={4}>
 						<Tooltip content={$i18n.t('Sort')}>
 							<button type="button" class={iconButton} aria-label={$i18n.t('Sort')}>
-								<Icon name="sort" size={13} strokeWidth={1.4} />
+								<Icon name="sort" class="size-3.25" strokeWidth={1.4} />
 							</button>
 						</Tooltip>
 
@@ -1244,6 +1261,7 @@
 						>
 							<span
 								class="flex shrink-0 text-base-400 dark:text-base-500"
+								role="img"
 								aria-label={run.status === 'success' ? $i18n.t('Succeeded') : $i18n.t('Failed')}
 							>
 								{#if run.status === 'success'}<Check className="size-3" />{:else}<XMark
@@ -1278,6 +1296,9 @@
 							<!-- What the code printed and returned, under the run's text. -->
 							<pre
 								transition:slide={{ duration: 300, easing: quintOut, axis: 'y' }}
+								tabindex="0"
+								role="region"
+								aria-label={$i18n.t('Output')}
 								class="ps-7 pe-2 pt-1 pb-1.5 text-xs text-base-700 dark:text-base-300 whitespace-pre-wrap break-words font-mono max-h-80 overflow-y-auto">{run.output}</pre>
 						{/if}
 					{/each}

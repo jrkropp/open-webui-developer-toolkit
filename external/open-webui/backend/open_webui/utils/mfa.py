@@ -125,7 +125,7 @@ async def get_auth(user_id: str) -> AuthModel:
         auth = await Auths.get_auth_by_id(user_id)
     except (SQLAlchemyError, ValidationError):
         raise HTTPException(503, 'Authentication is temporarily unavailable.') from None
-    if auth is None or not auth.active:
+    if auth is None:
         raise HTTPException(401, 'Invalid authentication request.')
     return auth
 
@@ -326,8 +326,9 @@ async def verify_mfa_challenge(token: str, code: str, recovery: bool, *, request
 
 
 async def manage_mfa(user_id: str, claims: dict, code: str, recovery: bool, *, replace: bool, request=None):
-    if int(time.time()) - claims.get('auth_time', 0) > CHALLENGE_SECONDS:
-        raise HTTPException(403, 'reauthentication_required')
+    from open_webui.utils.auth import require_recent_auth
+
+    auth_time = await require_recent_auth(request)
     if not (await get_mfa_config()).ENABLE_MFA:
         raise HTTPException(403, 'MFA is disabled.')
     auth = await limit_account(user_id, 'factor', expected_stamp=claims.get('session_stamp'), check_stamp=True)
@@ -338,7 +339,7 @@ async def manage_mfa(user_id: str, claims: dict, code: str, recovery: bool, *, r
         await record_mfa_event('auth.mfa.failed', user_id, request=request)
         raise
     if replace:
-        token, challenge = new_challenge(auth, 'replace', claims['auth_method'], claims['auth_time'])
+        token, challenge = new_challenge(auth, 'replace', claims['auth_method'], auth_time)
         mfa.manage_challenge = challenge
         await save_mfa(auth, mfa)
         if recovery:
@@ -380,6 +381,8 @@ async def reset_mfa(email: str, reason: str) -> str:
     user = await Users.get_user_by_email(email.strip().lower())
     if user is None:
         raise ValueError('User not found.')
+    if user.archived_at:
+        raise ValueError('User is archived.')
     if not reason.strip():
         raise ValueError('A nonempty reason is required.')
     await record_mfa_event('auth.mfa.reset_requested', user.id, reason=reason)

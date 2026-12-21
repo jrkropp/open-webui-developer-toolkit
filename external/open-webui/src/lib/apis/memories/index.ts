@@ -1,14 +1,19 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 
-export const getMemories = async (token: string) => {
+export const getMemories = async (token: string, folderId: string | null = null) => {
 	let error = null;
 
-	const res = await fetch(`${WEBUI_API_BASE_URL}/memories/`, {
+	const searchParams = new URLSearchParams();
+	if (folderId) {
+		searchParams.append('folder_id', folderId);
+	}
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/memories/?${searchParams.toString()}`, {
 		method: 'GET',
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -42,7 +47,7 @@ export const addNewMemory = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			content: content,
@@ -83,7 +88,7 @@ export const updateMemoryById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify(body)
 	})
@@ -112,7 +117,7 @@ export const queryMemory = async (token: string, content: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			content: content
@@ -143,7 +148,7 @@ export const deleteMemoryById = async (token: string, id: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -175,7 +180,7 @@ export const deleteMemoriesByUserId = async (token: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {

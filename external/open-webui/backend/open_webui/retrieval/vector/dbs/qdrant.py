@@ -48,6 +48,7 @@ class QdrantClient(VectorDBBase):
         self.GRPC_PORT = QDRANT_GRPC_PORT
         self.QDRANT_TIMEOUT = QDRANT_TIMEOUT
         self.QDRANT_HNSW_M = QDRANT_HNSW_M
+        self.indexed_collections: set[str] = set()
 
         if not self.QDRANT_URI:
             self.client = None
@@ -127,25 +128,21 @@ class QdrantClient(VectorDBBase):
         )
 
         # Create payload indexes for efficient filtering
-        self.client.create_payload_index(
-            collection_name=collection_name_with_prefix,
-            field_name='metadata.hash',
-            field_schema=models.KeywordIndexParams(
-                type=models.KeywordIndexType.KEYWORD,
-                is_tenant=False,
-                on_disk=self.QDRANT_ON_DISK,
-            ),
-        )
-        self.client.create_payload_index(
-            collection_name=collection_name_with_prefix,
-            field_name='metadata.file_id',
-            field_schema=models.KeywordIndexParams(
-                type=models.KeywordIndexType.KEYWORD,
-                is_tenant=False,
-                on_disk=self.QDRANT_ON_DISK,
-            ),
-        )
+        self._create_payload_indexes(collection_name_with_prefix)
         log.info('collection %s successfully created!', collection_name_with_prefix)
+
+    def _create_payload_indexes(self, collection_name_with_prefix: str):
+        for field in ('metadata.hash', 'metadata.file_id', 'metadata.knowledge_base_id', 'metadata.folder_id'):
+            self.client.create_payload_index(
+                collection_name=collection_name_with_prefix,
+                field_name=field,
+                field_schema=models.KeywordIndexParams(
+                    type=models.KeywordIndexType.KEYWORD,
+                    is_tenant=False,
+                    on_disk=self.QDRANT_ON_DISK,
+                ),
+                wait=False,
+            )
 
     def _create_collection_if_not_exists(self, collection_name, dimension):
         if not self.has_collection(collection_name=collection_name):
@@ -164,6 +161,14 @@ class QdrantClient(VectorDBBase):
     def has_collection(self, collection_name: str) -> bool:
         return self.client.collection_exists(f'{self.collection_prefix}_{collection_name}')
 
+    def list_collections(self) -> list[str]:
+        prefix = f'{self.collection_prefix}_'
+        return [
+            collection.name[len(prefix) :]
+            for collection in self.client.get_collections().collections
+            if collection.name.startswith(prefix)
+        ]
+
     def delete_collection(self, collection_name: str):
         return self.client.delete_collection(collection_name=f'{self.collection_prefix}_{collection_name}')
 
@@ -180,6 +185,10 @@ class QdrantClient(VectorDBBase):
 
         conditions = [_metadata_filter(key, op, value) for key, op, value in iter_filter_conditions(filter)]
         query_filter = models.Filter(must=conditions) if conditions else None
+        if conditions and collection_name not in self.indexed_collections:
+            # Collections from older versions lack indexes that strict mode requires for filtering
+            self._create_payload_indexes(f'{self.collection_prefix}_{collection_name}')
+            self.indexed_collections.add(collection_name)
         query_response = self.client.query_points(
             collection_name=f'{self.collection_prefix}_{collection_name}',
             query=vectors[0],
@@ -206,7 +215,8 @@ class QdrantClient(VectorDBBase):
                     models.FieldCondition(key=f'metadata.{key}', match=models.MatchValue(value=value))
                 )
 
-            points = self._scroll_points(collection_name, models.Filter(should=field_conditions), limit)
+            scroll_filter = models.Filter(should=field_conditions) if field_conditions else None
+            points = self._scroll_points(collection_name, scroll_filter, limit)
             return self._result_to_get_result(points)
         except Exception as e:
             log.exception(f"Error querying a collection '{collection_name}': {e}")

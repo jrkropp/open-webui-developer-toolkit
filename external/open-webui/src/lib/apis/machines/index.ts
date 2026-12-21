@@ -1,3 +1,4 @@
+import { getAccessToken } from '$lib/stores/session';
 import { get } from 'svelte/store';
 import { config } from '$lib/stores';
 import { checkSourceSize, readSourceResponse } from './sourceText';
@@ -115,21 +116,38 @@ export type MachineFeatures = {
 	desktop?: boolean;
 	git?: boolean;
 	events?: boolean;
+	/** File search can list the newest first. */
+	search_sort?: boolean;
 };
+
+const featureRequests = new Map<string, Promise<MachineFeatures>>();
 
 // Missing flags mean unsupported; never probe a new endpoint on an older server.
 export async function getMachineFeatures(
 	target: Pick<MachineTarget, 'baseUrl' | 'key' | 'context'>,
 	signal?: AbortSignal
 ): Promise<MachineFeatures> {
-	try {
-		const result = await machineRequest<{ features?: MachineFeatures }>(target, '/api/config', {
-			signal
+	const load = () =>
+		machineRequest<{ features?: MachineFeatures }>(target, '/api/config', { signal }).then(
+			(result) => result.features ?? {},
+			() => ({})
+		);
+	if (signal) return load();
+	const key = JSON.stringify([
+		target.baseUrl,
+		target.key.trim(),
+		target.context.userId ?? '',
+		target.context.modelId ?? '',
+		target.context.chatId ?? ''
+	]);
+	let request = featureRequests.get(key);
+	if (!request) {
+		request = load().finally(() => {
+			featureRequests.delete(key);
 		});
-		return result.features ?? {};
-	} catch {
-		return {};
+		featureRequests.set(key, request);
 	}
+	return request;
 }
 
 export type MachineFileRoot = {
@@ -194,9 +212,9 @@ export const resolveMachineTarget = (
 				chatId: context.chatId ?? null,
 				modelId: server.scope === 'model' ? (context.modelId ?? null) : null
 			},
-			// Panels outlive Tether's token rotations; read the current session at request time.
+			// Panels outlive token rotations; read the current session at request time.
 			get key() {
-				return typeof localStorage === 'undefined' ? token : (localStorage.getItem('token') ?? '');
+				return typeof window === 'undefined' ? token : getAccessToken();
 			},
 			system: true
 		};
@@ -247,10 +265,10 @@ export const machineHeaders = (
 ): Record<string, string> => {
 	if (!get(config)?.features?.enable_tool_servers) throw new Error('Tool servers are disabled');
 	return {
-		Authorization: `Bearer ${target.key.trim()}`,
-		...(target.context.userId ? { 'X-Terminal-User-Id': target.context.userId } : {}),
+		...(target.key.trim() && { Authorization: `Bearer ${target.key.trim()}` }),
+		...(target.context.userId ? { 'X-Machine-User-Id': target.context.userId } : {}),
 		...(target.context.chatId ? { 'X-Session-Id': target.context.chatId } : {}),
-		...(target.context.modelId ? { 'X-Terminal-Model-Id': target.context.modelId } : {})
+		...(target.context.modelId ? { 'X-Machine-Model-Id': target.context.modelId } : {})
 	};
 };
 
@@ -285,7 +303,7 @@ export const getMachines = async (token: string): Promise<MachineServer[]> => {
 	if (!get(config)?.features?.enable_tool_servers) return [];
 	const res = await fetch(`${WEBUI_API_BASE_URL}/machines/`, {
 		headers: {
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	}).catch(() => null);
 	if (!res || !res.ok) return [];
@@ -302,7 +320,10 @@ export const checkMachineAccess = async (
 ): Promise<AccessPrincipal[]> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/machines/access/check`, {
 		method: 'POST',
-		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+		headers: {
+			...(token && { Authorization: `Bearer ${token}` }),
+			'Content-Type': 'application/json'
+		},
 		body: JSON.stringify({ machine_id: machineId, principals })
 	});
 	if (!res.ok) throw (await res.json().catch(() => null))?.detail ?? res.statusText;
@@ -342,6 +363,30 @@ export const listFiles = async (
 			return null;
 		});
 	return res?.entries ? { entries: res.entries, writable: res.writable } : null;
+};
+
+/** The files changed last anywhere in the directory. A machine that can't sort its search gives what is directly in it. */
+export const getRecentFiles = async (
+	target: MachineTarget,
+	directory: string,
+	limit: number
+): Promise<MachineFileSearchResult[]> => {
+	if ((await getMachineFeatures(target)).search_sort) {
+		const params = new URLSearchParams({
+			path: directory,
+			type: 'file',
+			sort: 'modified',
+			limit: String(limit)
+		});
+		return machineRequest<MachineFileSearchResponse>(target, `/files/search?${params}`)
+			.then(({ results }) => results)
+			.catch(() => []);
+	}
+	return ((await listFiles(target, directory))?.entries ?? [])
+		.filter((entry) => !entry.name.startsWith('.'))
+		.sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
+		.slice(0, limit)
+		.map((entry) => ({ ...entry, path: `${directory.replace(/[\\/]+$/, '')}/${entry.name}` }));
 };
 
 export const searchFiles = async (
@@ -733,11 +778,6 @@ export const getListeningPorts = async (target: MachineTarget): Promise<Listenin
 	return json?.ports ?? [];
 };
 
-export const getPortProxyUrl = (baseUrl: string, port: number, path: string = ''): string => {
-	if (!get(config)?.features?.enable_tool_servers) return '';
-	return `${baseUrl.replace(/\/$/, '')}/proxy/${port}/${path}`;
-};
-
 // Notebook execution
 
 export const createNotebookSession = async (
@@ -868,7 +908,7 @@ export async function templatesApi(path = '', method = 'GET', body?: unknown) {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/machines/templates${path}`, {
 		method,
 		headers: {
-			Authorization: `Bearer ${localStorage.token}`,
+			...(getAccessToken() && { Authorization: `Bearer ${getAccessToken()}` }),
 			...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
 		},
 		...(body !== undefined ? { body: JSON.stringify(body) } : {})
@@ -929,7 +969,7 @@ const managedMachineRequest = async <T>(
 	const res = await fetch(`${WEBUI_API_BASE_URL}/machines${path}`, {
 		method,
 		headers: {
-			Authorization: `Bearer ${token}`,
+			...(token && { Authorization: `Bearer ${token}` }),
 			...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
 		},
 		...(body !== undefined ? { body: JSON.stringify(body) } : {})

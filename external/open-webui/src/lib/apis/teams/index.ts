@@ -36,6 +36,7 @@ export type TeamMember = {
 	name: string;
 	email: string;
 	role: TeamRole;
+	archived_at: number | null;
 };
 
 export type TeamItem = {
@@ -63,7 +64,7 @@ async function request<T>(token: string, path: string, method = 'GET', body?: ob
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		...(body ? { body: JSON.stringify(body) } : {})
 	});

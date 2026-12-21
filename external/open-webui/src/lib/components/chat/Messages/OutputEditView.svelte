@@ -11,6 +11,7 @@
 	import { indentUnit } from '@codemirror/language';
 	import { oneDark } from '@codemirror/theme-one-dark';
 
+	import { autoResizeTextarea } from '$lib/utils';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { isHiddenToolCall } from './structuredOutput';
 
@@ -189,21 +190,13 @@
 		}
 	}
 
-	function resizeEl(el: HTMLTextAreaElement) {
-		const c = document.getElementById('messages-container');
-		const s = c?.scrollTop;
-		el.style.height = '';
-		el.style.height = `${el.scrollHeight}px`;
-		if (c && s !== undefined) c.scrollTop = s;
-	}
-
 	function autoResize(e: Event) {
-		resizeEl(e.target as HTMLTextAreaElement);
+		autoResizeTextarea(e.currentTarget as HTMLTextAreaElement);
 	}
 
 	/** Svelte action: auto-expand textarea to fit content on mount */
-	function fitContent(el: HTMLTextAreaElement) {
-		resizeEl(el);
+	function fitContent(textarea: HTMLTextAreaElement) {
+		autoResizeTextarea(textarea);
 	}
 
 	function getItemLabel(di: DisplayItem): string {
@@ -307,6 +300,9 @@
 								{/if}
 								{#if di.outputItem}
 									<pre
+										tabindex="0"
+										role="region"
+										aria-label={$i18n.t('Output')}
 										class="text-xs font-mono whitespace-pre-wrap overflow-x-auto mt-1 max-h-32 overflow-y-auto">{JSON.stringify(
 											di.outputItem.output,
 											null,
@@ -321,6 +317,9 @@
 								{/if}
 								{#if di.item.output}
 									<pre
+										tabindex="0"
+										role="region"
+										aria-label={$i18n.t('Output')}
 										class="text-xs font-mono whitespace-pre-wrap overflow-x-auto mt-1 max-h-32 overflow-y-auto">{typeof di
 											.item.output === 'object'
 											? JSON.stringify(di.item.output, null, 2)

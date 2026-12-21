@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { mobile } from '$lib/stores';
 	import { formatFileSize } from '$lib/utils';
 	import {
 		getCwd,
@@ -87,8 +88,10 @@
 		root = (cwd?.root?.path ?? '/').replace(/\/$/, '') || '/';
 		await browse(initialDirectory ?? cwd?.cwd ?? cwd?.home ?? root);
 		await tick();
-		fileNameInput?.focus();
-		fileNameInput?.select();
+		if (!$mobile) {
+			fileNameInput?.focus();
+			fileNameInput?.select();
+		}
 		return result;
 	};
 	const write = async () => {
@@ -144,7 +147,7 @@
 	};
 	onMount(() => {
 		editor?.restoreView(initialView?.editor);
-		editor?.focus();
+		if (!$mobile) editor?.focus();
 	});
 	onDestroy(() => {
 		disposed = true;
@@ -164,7 +167,7 @@
 			aria-label={$i18n.t('Save')}
 			title={$i18n.t('Save')}
 			on:click={() => void save().catch((e) => toast.error(String(e)))}
-			><Icon name="save" size={11} strokeWidth={1.4} /></button
+			><Icon name="save" class="size-2.75" strokeWidth={1.4} /></button
 		>
 	</div>
 	<div class="relative flex-1 min-h-0">
@@ -207,7 +210,7 @@
 				aria-label={$i18n.t('Parent directory')}
 				on:click={() =>
 					browse(directory.replace(/\/$/, '').split('/').slice(0, -1).join('/') || '/')}
-				><Icon name="chevron-left" size={14} /></button
+				><Icon name="chevron-left" class="size-3.5" /></button
 			>
 			<span class="min-w-0 flex-1 truncate" title={directory}>{directory}</span>
 			<label class="flex items-center gap-1"

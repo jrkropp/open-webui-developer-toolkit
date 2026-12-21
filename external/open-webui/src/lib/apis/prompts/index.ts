@@ -55,7 +55,7 @@ export const createNewPrompt = async (token: string, prompt: PromptItem) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...prompt,
@@ -87,7 +87,7 @@ export const getPrompts = async (token: string = '') => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -118,7 +118,35 @@ export const getPromptTags = async (token: string = '') => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			error = err.detail;
+			console.error(err);
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const getPromptOwners = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/prompts/owners`, {
+		method: 'GET',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -142,11 +170,13 @@ export const getPromptItems = async (
 	token: string = '',
 	query: string | null,
 	viewOption: string | null,
-	selectedTag: string | null,
+	tags: string[] | null,
 	orderBy: string | null,
 	direction: string | null,
 	page: number,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	ownerIds: string[] = [],
+	permission: string | null = null
 ) => {
 	let error = null;
 
@@ -157,8 +187,11 @@ export const getPromptItems = async (
 	if (viewOption) {
 		searchParams.append('view_option', viewOption);
 	}
-	if (selectedTag) {
-		searchParams.append('tag', selectedTag);
+	// An empty tag means untagged.
+	for (const tag of tags ?? []) searchParams.append('tag', tag);
+	for (const owner of ownerIds) searchParams.append('owner_ids', owner);
+	if (permission) {
+		searchParams.append('permission', permission);
 	}
 	if (orderBy) {
 		searchParams.append('order_by', orderBy);
@@ -176,7 +209,7 @@ export const getPromptItems = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -208,7 +241,7 @@ export const getPromptList = async (token: string = '') => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -239,7 +272,7 @@ export const getPromptById = async (token: string, promptId: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -274,7 +307,7 @@ export const updatePromptById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...prompt, access_grants: undefined })
 	})
@@ -313,7 +346,7 @@ export const updatePromptMetadata = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ name, command, tags })
 	})
@@ -346,7 +379,7 @@ export const setProductionPromptVersion = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			version_id: version_id
@@ -377,7 +410,7 @@ export const togglePromptById = async (token: string, promptId: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -405,7 +438,7 @@ export const deletePromptById = async (token: string, promptId: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -441,7 +474,7 @@ export const updatePromptAccessGrants = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ access_grants: accessGrants })
 	})
@@ -476,7 +509,7 @@ export const getPromptHistory = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -508,7 +541,7 @@ export const deletePromptHistoryVersion = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -540,7 +573,7 @@ export const getPromptHistoryEntry = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -575,7 +608,7 @@ export const getPromptDiff = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)

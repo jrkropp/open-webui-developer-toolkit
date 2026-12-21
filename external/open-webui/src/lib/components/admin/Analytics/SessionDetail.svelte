@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount, onDestroy, tick } from 'svelte';
 	import dayjs from 'dayjs';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
@@ -100,7 +101,7 @@
 		error = false;
 		try {
 			const result = await getSessionTrace(
-				localStorage.token,
+				getAccessToken(),
 				session.id,
 				scope,
 				page * 50,
@@ -238,7 +239,7 @@
 						.locale($i18n.language)
 						.format('MMM D, YYYY · HH:mm')}</span
 				>{/if}
-			{#if session.kind === 'subagent'}<span>{$i18n.t('Sub-agent')}</span>{/if}
+			{#if session.kind === 'subagent'}<span>{$i18n.t('Subagent')}</span>{/if}
 		</div>
 		<dl class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-3">
 			<div class="flex gap-1.5">
@@ -301,7 +302,7 @@
 		{:else if !loading && !error}
 			<SessionWaterfall {items} {page} {label} {status} {modelNames} />
 		{/if}
-		<div class="flex items-center gap-3 mb-2" aria-label={$i18n.t('Trace filter')}>
+		<div class="flex items-center gap-3 mb-2" role="group" aria-label={$i18n.t('Trace filter')}>
 			{#each [{ id: 'all', label: $i18n.t('All') }, { id: 'tools', label: $i18n.t('Tools') }, { id: 'errors', label: $i18n.t('Errors') }] as filter}
 				<button
 					type="button"
@@ -313,7 +314,7 @@
 				>
 			{/each}
 		</div>
-		<div aria-busy={loading} aria-label={$i18n.t('Saved execution sequence')}>
+		<div aria-busy={loading} role="group" aria-label={$i18n.t('Saved execution sequence')}>
 			{#if loading}<div
 					class="flex justify-center py-12"
 					role="status"
@@ -373,13 +374,6 @@
 							<div
 								data-operation
 								title={item.error_type || undefined}
-								aria-label={[
-									label(item),
-									status(item),
-									item.duration_seconds !== null ? duration(item.duration_seconds) : ''
-								]
-									.filter(Boolean)
-									.join(' · ')}
 								class="flex items-center gap-2 w-full text-start px-2.5 py-1.5"
 							>
 								<span

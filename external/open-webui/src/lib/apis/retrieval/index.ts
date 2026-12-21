@@ -7,7 +7,7 @@ export const getRAGConfig = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -71,7 +71,7 @@ export const updateRAGConfig = async (token: string, payload: RAGConfigForm) => 
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...payload
@@ -101,7 +101,7 @@ export const getQuerySettings = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -134,7 +134,7 @@ export const updateQuerySettings = async (token: string, settings: QuerySettings
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...settings
@@ -164,7 +164,7 @@ export const getEmbeddingConfig = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -217,7 +217,7 @@ export const updateEmbeddingConfig = async (token: string, payload: EmbeddingMod
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...payload
@@ -247,7 +247,7 @@ export const getRerankingConfig = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -278,7 +278,7 @@ export const updateRerankingConfig = async (token: string, payload: RerankingMod
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...payload
@@ -315,7 +315,7 @@ export const processYoutubeVideo = async (token: string, url: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			url: url
@@ -356,7 +356,7 @@ export const processUrl = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			url,
@@ -399,7 +399,7 @@ export const processWeb = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			url: url,
@@ -434,7 +434,7 @@ export const processWebSearch = async (
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			query,
@@ -471,7 +471,7 @@ export const queryDoc = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			collection_name: collection_name,
@@ -508,7 +508,7 @@ export const queryCollection = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			collection_names: collection_names,
@@ -539,7 +539,7 @@ export const resetUploadDir = async (token: string) => {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -565,7 +565,7 @@ export const resetVectorDB = async (token: string) => {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -584,6 +584,63 @@ export const resetVectorDB = async (token: string) => {
 	return res;
 };
 
+export const getVectorCollections = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${RETRIEVAL_API_BASE_URL}/vector/collections`, {
+		method: 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			...(token && { Authorization: `Bearer ${token}` })
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const getVectorCollection = async (token: string, name: string, page: number = 1) => {
+	let error = null;
+
+	const res = await fetch(
+		`${RETRIEVAL_API_BASE_URL}/vector/collections/${encodeURIComponent(name)}?page=${page}`,
+		{
+			method: 'GET',
+			headers: {
+				'Content-Type': 'application/json',
+				...(token && { Authorization: `Bearer ${token}` })
+			}
+		}
+	)
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
 export const getReindexStatus = async (token: string) => {
 	let error = null;
 
@@ -591,7 +648,7 @@ export const getReindexStatus = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -618,7 +675,7 @@ export const startReindex = async (token: string) => {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -645,7 +702,7 @@ export const stopReindex = async (token: string) => {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {

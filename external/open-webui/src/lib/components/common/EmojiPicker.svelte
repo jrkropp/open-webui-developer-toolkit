@@ -1,15 +1,14 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import VirtualList from '@sveltejs/svelte-virtual-list';
 
 	import { getContext } from 'svelte';
 
-	import { WEBUI_BASE_URL } from '$lib/constants';
-
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
+	import Emoji from '$lib/components/common/Emoji.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
 
-	import emojiGroups from '$lib/emoji-groups.json';
 	import emojiShortCodes from '$lib/emoji-shortcodes.json';
 
 	import { settings } from '$lib/stores';
@@ -27,10 +26,19 @@
 	const MAX_RECENT = 30;
 
 	let show = false;
+	let emojiGroups: Record<string, string[]> | null = null;
 	let emojis = emojiShortCodes;
 	let search = '';
 	let flattenedEmojis = [];
 	let emojiRows = [];
+
+	$: if (show && !emojiGroups) {
+		void import('$lib/emoji-groups.json')
+			.then((module) => {
+				emojiGroups = module.default;
+			})
+			.catch(() => {});
+	}
 
 	let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -51,7 +59,7 @@
 		// Debounce backend save (avoid API spam on rapid picks)
 		if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
 		saveDebounceTimer = setTimeout(async () => {
-			await updateUserSettings(localStorage.token, { ui: { recentEmojis: updated } });
+			await updateUserSettings(getAccessToken(), { ui: { recentEmojis: updated } });
 		}, 1000);
 	}
 
@@ -82,7 +90,7 @@
 		}
 	}
 	// Flatten emoji groups and group them into rows of 9 for virtual scrolling
-	$: {
+	$: if (emojiGroups) {
 		flattenedEmojis = [];
 
 		// Add "Recently Used" group first (only when not searching)
@@ -100,8 +108,8 @@
 			);
 		}
 
-		Object.keys(emojiGroups).forEach((group) => {
-			const groupEmojis = emojiGroups[group].filter((emoji) => emojis[emoji]);
+		Object.entries(emojiGroups).forEach(([group, names]) => {
+			const groupEmojis = names.filter((emoji) => emojis[emoji]);
 			if (groupEmojis.length > 0) {
 				flattenedEmojis.push({ type: 'group', label: group });
 				flattenedEmojis.push(
@@ -171,6 +179,15 @@
 		>
 			<div class="flex items-center gap-2 mb-0.5 px-3 pt-2 pb-1.5">
 				<Search className="size-3.5 shrink-0 text-base-500" />
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if search}
+						{Object.keys(emojis).length === 0
+							? $i18n.t('No results')
+							: Object.keys(emojis).length === 1
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: Object.keys(emojis).length })}
+					{/if}
+				</div>
 				<input
 					type="text"
 					class="min-w-0 flex-1 text-[0.8125rem] bg-transparent outline-hidden"
@@ -182,11 +199,11 @@
 
 			<!-- Virtualized Emoji List -->
 			<div class="w-full flex justify-start h-96 overflow-y-auto px-2.5 pb-2.5 text-[0.8125rem]">
-				{#if emojiRows.length === 0}
+				{#if emojiGroups && emojiRows.length === 0}
 					<div class="text-center text-xs text-base-500 dark:text-base-400">
 						{$i18n.t('No results')}
 					</div>
-				{:else}
+				{:else if emojiGroups}
 					<div class="w-full h-full">
 						<VirtualList rowHeight={ROW_HEIGHT} items={emojiRows} height="100%" let:item>
 							<div class="w-full mb-2.5">
@@ -212,12 +229,7 @@
 														: ''}"
 													on:click={() => selectEmoji(emojiItem)}
 												>
-													<img
-														src="{WEBUI_BASE_URL}/assets/emojis/{emojiItem.name.toLowerCase()}.svg"
-														alt={emojiItem.name}
-														class="size-5"
-														loading="lazy"
-													/>
+													<Emoji shortCode={emojiItem.shortCodes[0]} className="size-5" />
 												</button>
 											</Tooltip>
 										{/each}

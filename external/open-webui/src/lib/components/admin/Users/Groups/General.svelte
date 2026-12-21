@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { getModelsConfig } from '$lib/apis/configs';
@@ -50,7 +51,7 @@
 	let globalDefaultModels: string[] = [];
 	onMount(async () => {
 		try {
-			const modelConfig = await getModelsConfig(localStorage.token);
+			const modelConfig = await getModelsConfig(getAccessToken());
 			globalDefaultModels = modelConfig.DEFAULT_MODELS?.split(',').filter(Boolean) ?? [];
 		} catch (error) {
 			toast.error(String(error));
@@ -132,6 +133,15 @@
 				<DropdownMenu className="w-full">
 					<div class="flex items-center gap-2 px-2 py-2">
 						<Search className="size-3.5 shrink-0 text-base-400" />
+						<div class="sr-only" aria-live="polite" aria-atomic="true">
+							{#if parentSearch}
+								{candidates.length === 0
+									? $i18n.t('No groups found')
+									: candidates.length === 1
+										? $i18n.t('1 item')
+										: $i18n.t('{{count}} items', { count: candidates.length })}
+							{/if}
+						</div>
 						<input
 							aria-label={$i18n.t('Search parent groups')}
 							placeholder={$i18n.t('Search parent groups')}

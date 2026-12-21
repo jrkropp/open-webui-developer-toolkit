@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { onMount, onDestroy, getContext, createEventDispatcher, tick } from 'svelte';
+	import { config, mobile, user } from '$lib/stores';
 	import { searchNotes } from '$lib/apis/notes';
 	import { searchKnowledgeBases, searchKnowledgeFiles } from '$lib/apis/knowledge';
 
@@ -27,6 +29,7 @@
 
 	$: if (disabled && show) show = false;
 	let query = '';
+	let resultsMessage = '';
 	let searchDebounceTimer: ReturnType<typeof setTimeout>;
 
 	let noteItems = [];
@@ -35,7 +38,11 @@
 
 	let items = [];
 
-	$: items = [...noteItems, ...knowledgeItems, ...fileItems].filter(
+	$: canUseNotes =
+		($config?.features?.enable_notes ?? false) &&
+		($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true));
+
+	$: items = [...(canUseNotes ? noteItems : []), ...knowledgeItems, ...fileItems].filter(
 		(item) =>
 			!selectedItems.some((selected) => selected.id === item.id && selected.type === item.type)
 	);
@@ -51,14 +58,22 @@
 		clearTimeout(searchDebounceTimer);
 	});
 
-	const getItems = () => {
-		getNoteItems();
-		getKnowledgeItems();
-		getKnowledgeFileItems();
+	const getItems = async () => {
+		await Promise.all([getNoteItems(), getKnowledgeItems(), getKnowledgeFileItems()]);
+		await tick();
+		resultsMessage = !query
+			? ''
+			: items.length === 0
+				? $i18n.t('No knowledge found')
+				: items.length === 1
+					? $i18n.t('1 item')
+					: $i18n.t('{{count}} items', { count: items.length });
 	};
 
 	const getNoteItems = async () => {
-		const res = await searchNotes(localStorage.token, query).catch(() => {
+		if (!canUseNotes) return;
+
+		const res = await searchNotes(getAccessToken(), query).catch(() => {
 			return null;
 		});
 
@@ -74,7 +89,7 @@
 	};
 
 	const getKnowledgeItems = async () => {
-		const res = await searchKnowledgeBases(localStorage.token, query).catch(() => {
+		const res = await searchKnowledgeBases(getAccessToken(), query).catch(() => {
 			return null;
 		});
 
@@ -89,7 +104,7 @@
 	};
 
 	const getKnowledgeFileItems = async () => {
-		const res = await searchKnowledgeFiles(localStorage.token, query).catch(() => {
+		const res = await searchKnowledgeFiles(getAccessToken(), query).catch(() => {
 			return null;
 		});
 
@@ -122,7 +137,7 @@
 		}
 		if (state) {
 			await tick();
-			inputElement?.focus();
+			if (!$mobile) inputElement?.focus();
 		} else {
 			onClose();
 			query = '';
@@ -137,6 +152,7 @@
 	>
 		<div class="flex items-center gap-2 px-2 py-1">
 			<Search className="size-3.5 text-base-500" />
+			<div class="sr-only" aria-live="polite" aria-atomic="true">{resultsMessage}</div>
 			<input
 				bind:this={inputElement}
 				bind:value={query}
@@ -177,7 +193,7 @@
 						class="flex min-h-7 w-full items-center gap-2 rounded-xl px-2 py-1 text-start text-xs hover:bg-base-50 dark:hover:bg-base-800"
 						on:click={() => {
 							if (!disabled) dispatch('select', item);
-							inputElement?.focus();
+							if (!$mobile) inputElement?.focus();
 						}}
 					>
 						<span class="shrink-0 text-base-500">

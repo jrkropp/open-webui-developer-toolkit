@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import Switch from '$lib/components/common/Switch.svelte';
-	import { config, folders, settings } from '$lib/stores';
+	import { config, settings } from '$lib/stores';
 	import { createEventDispatcher, onMount, getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
@@ -47,17 +48,13 @@
 		content: string;
 		type?: string;
 		path?: string;
-		folder_id?: string | null;
 		updated_at?: number;
 	};
-	$: folderNames = new Map(
-		($folders as { id: string; name: string }[]).map((folder) => [folder.id, folder.name])
-	);
 
 	const loadMemories = async () => {
 		loadingMemories = true;
 		memories =
-			(await getMemories(localStorage.token).catch((error) => {
+			(await getMemories(getAccessToken()).catch((error) => {
 				toast.error(`${error}`);
 				return [];
 			})) ?? [];
@@ -75,7 +72,7 @@
 	};
 
 	let onClearConfirmed = async () => {
-		const res = await deleteMemoriesByUserId(localStorage.token).catch((error) => {
+		const res = await deleteMemoriesByUserId(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -163,6 +160,15 @@
 							{#if memories.length > 0}
 								<div class="flex min-w-0 flex-1 items-center gap-2">
 									<Search className="size-3.5 shrink-0 text-base-400 dark:text-base-600" />
+									<div class="sr-only" aria-live="polite" aria-atomic="true">
+										{#if query}
+											{sortedMemories.length === 0
+												? $i18n.t('No results found')
+												: sortedMemories.length === 1
+													? $i18n.t('1 item')
+													: $i18n.t('{{count}} items', { count: sortedMemories.length })}
+										{/if}
+									</div>
 									<input
 										bind:this={searchInput}
 										data-settings-search
@@ -248,7 +254,6 @@
 						{:else}
 							<MemoryList
 								memories={sortedMemories}
-								{folderNames}
 								expandAll={!!query}
 								onEdit={editMemory}
 								onRemove={confirmDeleteMemory}
@@ -287,7 +292,7 @@
 		if (!selectedMemory) return;
 
 		withListFocus(memoryListElement, selectedMemory, async (memory) => {
-			const res = await deleteMemoryById(localStorage.token, memory.id).catch((error) => {
+			const res = await deleteMemoryById(getAccessToken(), memory.id).catch((error) => {
 				toast.error(`${error}`);
 				return null;
 			});

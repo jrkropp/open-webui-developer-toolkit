@@ -1,4 +1,5 @@
 import { encode } from 'html-entities';
+import { isMachine } from '$lib/utils/machines';
 import { getDispatchedVisualizationPreviews } from '$lib/utils/visualizations/dispatch';
 import { agentView, terminalView, type AgentView } from './agentViews';
 
@@ -39,11 +40,13 @@ export type OutputDetailToken = {
 	summary: string;
 	text: string;
 	view?: AgentView | null;
+	isError?: boolean;
 	attributes: {
 		type: string;
 		id?: string;
 		name?: string;
 		tool_id?: string;
+		method?: string;
 		display_label?: string;
 		running_label?: string;
 		done?: string;
@@ -82,6 +85,11 @@ export type OutputDisplayItem =
 			type: 'file';
 			id: string;
 			item: Record<string, unknown>;
+	  }
+	| {
+			type: 'resource';
+			id: string;
+			item: { type: string; id: string; name: string };
 	  }
 	| {
 			type: 'context_compaction';
@@ -194,6 +202,42 @@ function parseJSONStringValue(value: unknown): unknown {
 	return parsed;
 }
 
+export function isToolResultError(value: unknown): boolean {
+	if (typeof value === 'string') {
+		const text = value.trim().toLowerCase();
+		if (
+			text.startsWith('error:') ||
+			text.startsWith('exception:') ||
+			text.startsWith('traceback') ||
+			text.startsWith('http error!')
+		) {
+			return true;
+		}
+	}
+
+	const parsed = parseJSONStringValue(value);
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+
+	const result = parsed as Record<string, unknown>;
+	const error = result.error;
+	if (
+		(typeof error === 'string' && error.trim().length > 0) ||
+		(typeof error === 'object' && error !== null)
+	) {
+		return true;
+	}
+
+	const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
+	if (status === 'error' || status === 'failed') return true;
+
+	const message = result.message;
+	return (
+		(result.success === false || result.ok === false) &&
+		((typeof message === 'string' && message.trim().length > 0) ||
+			(typeof message === 'object' && message !== null))
+	);
+}
+
 function getInlineFileFromToolOutput(callItem?: OutputItem, resultItem?: OutputItem) {
 	if (!callItem || !resultItem || callItem.name !== 'display_file') {
 		return null;
@@ -226,15 +270,68 @@ function getInlineFileFromToolOutput(callItem?: OutputItem, resultItem?: OutputI
 		: result;
 }
 
+const RESOURCE_TOOLS: Record<string, string> = {
+	manage_note: 'note',
+	manage_canvas: 'canvas',
+	manage_artifact: 'artifact'
+};
+
+/** The note, canvas or artifact a tool call created, changed or deleted. */
+function getResourceFromToolOutput(callItem?: OutputItem, resultItem?: OutputItem) {
+	const type = RESOURCE_TOOLS[callItem?.name ?? ''];
+	if (!type) return null;
+
+	const args = parseJSONStringValue(callItem?.arguments) as Record<string, unknown> | null;
+	const result = parseJSONStringValue(getToolResultText(resultItem)) as Record<
+		string,
+		unknown
+	> | null;
+	const method = String(args?.method ?? '');
+	if (
+		!['create', 'update', 'delete'].includes(method) ||
+		result?.status !== 'success' ||
+		!result.id
+	) {
+		return null;
+	}
+	return {
+		deleted: method === 'delete',
+		item: { type, id: String(result.id), name: String(result.title ?? '') }
+	};
+}
+
+/** The method a manage_ tool was called with. */
+function getToolMethod(item: OutputItem): string | undefined {
+	if (!item.name?.startsWith('manage_')) return undefined;
+	const args = parseJSONStringValue(item.arguments);
+	// Arguments still streaming in are not valid JSON yet, but the method comes first.
+	const method =
+		typeof args === 'string'
+			? /^\{\s*"method"\s*:\s*"(\w+)"/.exec(args)?.[1]
+			: (args as Record<string, unknown> | null | undefined)?.method;
+	return typeof method === 'string' ? method : undefined;
+}
+
+const completedToolCallTokens = new WeakMap<
+	OutputItem,
+	{ resultItem: OutputItem | undefined; token: OutputDetailToken }
+>();
+
 export function buildToolCallToken(
 	item: OutputItem,
 	toolOutputByCallId: Record<string, OutputItem>
-) {
+): OutputDetailToken {
 	const callId = item.call_id ?? item.id ?? '';
 	const resultItem = toolOutputByCallId[callId];
 	const status = String(item.status ?? '');
 	const isPending = status === 'pending';
 	const isDone = !!resultItem || status === 'failed' || status === 'incomplete';
+	if (isDone) {
+		const cached = completedToolCallTokens.get(item);
+		if (cached && cached.resultItem === resultItem) {
+			return cached.token;
+		}
+	}
 	const isExecuting = !isDone && status === 'completed';
 	let name = item.name ?? '';
 	if (name === 'delegate_task') {
@@ -243,14 +340,14 @@ export function buildToolCallToken(
 				typeof item.arguments === 'string'
 					? JSON.parse(item.arguments || '{}')
 					: (item.arguments ?? {});
-			name = String(args.title || args.task || 'Sub-agent').slice(0, 60);
+			name = String(args.title || args.task || 'Subagent').slice(0, 60);
 		} catch {
-			name = 'Sub-agent';
+			name = 'Subagent';
 		}
 	}
 
 	const text = getToolResultText(resultItem);
-	return {
+	const token: OutputDetailToken = {
 		summary: isPending
 			? 'Tool Approval Needed'
 			: isDone
@@ -260,12 +357,14 @@ export function buildToolCallToken(
 					: 'Preparing...',
 		text,
 		view: agentView(item, text) ?? terminalView(item, text),
+		isError: status === 'failed' || (isDone && isToolResultError(text)),
 		attributes: {
 			type: 'tool_calls',
 			id: callId,
 			name,
-			// Only server-set builtin ids get fixed labels; a user tool may share a builtin's name.
-			tool_id: item.tool_type === 'builtin' ? item.tool_id : undefined,
+			// Only server-set builtin and machine ids get fixed labels; a user tool may share a name.
+			tool_id: item.tool_type === 'builtin' || isMachine(item.tool_type) ? item.tool_id : undefined,
+			method: getToolMethod(item),
 			running_label:
 				typeof item.display_labels?.running === 'string' ? item.display_labels.running : '',
 			display_label:
@@ -282,6 +381,10 @@ export function buildToolCallToken(
 			embeds: encode(stringifyAttribute(resultItem?.embeds))
 		}
 	};
+	if (isDone) {
+		completedToolCallTokens.set(item, { resultItem, token });
+	}
+	return token;
 }
 
 function buildReasoningToken(item: OutputItem, isLastItem: boolean) {
@@ -407,6 +510,9 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 	const currentDetailTokens: OutputDetailToken[] = [];
 	const toolOutputByCallId: Record<string, OutputItem> = {};
 	const toolCallByCallId: Record<string, OutputItem> = {};
+	// Shown after the group of calls that made them, and once per reply: where each was last changed.
+	const currentResources: OutputDisplayItem[] = [];
+	const latestResources = new Map<string, OutputDisplayItem>();
 
 	for (const item of output) {
 		if (item?.type === 'function_call_output' && item.call_id) {
@@ -431,6 +537,7 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 			});
 		}
 		currentDetailTokens.length = 0;
+		displayItems.push(...currentResources.splice(0));
 	};
 
 	output.forEach((item, index) => {
@@ -458,6 +565,21 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 					id: item.id ?? `file-${index}`,
 					item: inlineFile
 				});
+			}
+			const resource = getResourceFromToolOutput(call, item);
+			if (resource) {
+				const key = `${resource.item.type}:${resource.item.id}`;
+				if (resource.deleted) {
+					latestResources.delete(key);
+				} else {
+					const displayItem: OutputDisplayItem = {
+						type: 'resource',
+						id: `resource:${item.call_id}`,
+						item: resource.item
+					};
+					currentResources.push(displayItem);
+					latestResources.set(key, displayItem);
+				}
 			}
 			return;
 		}
@@ -546,16 +668,19 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 
 	flushDetails();
 
+	const resources = new Set(latestResources.values());
+	const shownItems = displayItems.filter((item) => item.type !== 'resource' || resources.has(item));
+
 	// Providers can reuse item ids across tool-call rounds.
 	const seenIds = new Set<string>();
-	displayItems.forEach((displayItem, index) => {
+	shownItems.forEach((displayItem, index) => {
 		if (seenIds.has(displayItem.id)) {
 			displayItem.id = `${displayItem.id}-${index}`;
 		}
 		seenIds.add(displayItem.id);
 	});
 
-	return displayItems;
+	return shownItems;
 }
 
 // Folds a reply's work into one row so only the text after its last tool call stays open,
@@ -566,7 +691,10 @@ export function foldOutputSteps(displayItems: OutputDisplayItem[]): OutputDispla
 		answerStart--;
 	}
 
-	const steps = displayItems.slice(0, answerStart);
+	// What the reply made stays in view below the folded work.
+	const work = displayItems.slice(0, answerStart);
+	const resources = work.filter((item) => item.type === 'resource');
+	const steps = work.filter((item) => item.type !== 'resource');
 	const tokens = steps.flatMap((item) =>
 		item.type === 'detail_group' ? item.tokens : item.type === 'detail_single' ? [item.token] : []
 	);
@@ -582,7 +710,11 @@ export function foldOutputSteps(displayItems: OutputDisplayItem[]): OutputDispla
 		return displayItems;
 	}
 
-	return [{ type: 'steps', id: 'steps', items: steps }, ...displayItems.slice(answerStart)];
+	return [
+		{ type: 'steps', id: 'steps', items: steps },
+		...resources,
+		...displayItems.slice(answerStart)
+	];
 }
 
 export function getOutputText(output?: OutputItem[] | null): string {

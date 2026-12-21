@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
@@ -30,6 +31,7 @@
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import ChevronUp from '$lib/components/icons/ChevronUp.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { parseCsv } from '$lib/utils';
 	import { withListFocus } from '$lib/utils/listFocus';
 
 	type GroupUser = {
@@ -39,6 +41,7 @@
 		role: string;
 		last_active_at: number;
 		group_ids?: string[];
+		archived_at?: number | null;
 	};
 
 	type CsvImportRow = {
@@ -67,13 +70,12 @@
 	const unique = <T,>(items: T[]) => [...new Set(items)];
 
 	const parseCsvRows = (csv: string): CsvParseResult =>
-		csv
-			.split(/\r?\n/)
+		parseCsv(csv, ',')
 			.slice(1)
 			.map((row, index) => ({ row, idx: index + 1 }))
 			.reduce<CsvParseResult>(
 				(acc, { row, idx }) => {
-					const columns = row.split(',').map((col) => col.trim());
+					const columns = row.map((col) => col.trim());
 					const isBlank = columns.length === 1 && columns[0] === '';
 					const email = columns[1]?.toLowerCase();
 
@@ -137,13 +139,15 @@
 	const getUserList = async () => {
 		try {
 			const res = await getUsers(
-				localStorage.token,
+				getAccessToken(),
 				query,
 				orderBy,
 				direction,
 				roleFilter,
 				membership === 'members' ? groupId : '',
-				page
+				page,
+				undefined,
+				membership === 'members' ? null : false
 			).catch((error) => {
 				toast.error(`${error}`);
 				return null;
@@ -162,12 +166,12 @@
 		let res = null;
 
 		if (state === 'checked') {
-			res = await addUserToGroup(localStorage.token, groupId, [userId]).catch((error) => {
+			res = await addUserToGroup(getAccessToken(), groupId, [userId]).catch((error) => {
 				toast.error(`${error}`);
 				return null;
 			});
 		} else {
-			res = await removeUserFromGroup(localStorage.token, groupId, [userId]).catch((error) => {
+			res = await removeUserFromGroup(getAccessToken(), groupId, [userId]).catch((error) => {
 				toast.error(`${error}`);
 				return null;
 			});
@@ -189,7 +193,7 @@
 	};
 
 	const getExactUserIdByEmail = async ({ idx, email }: CsvImportRow) =>
-		getUsers(localStorage.token, email)
+		getUsers(getAccessToken(), email)
 			.then((res) => {
 				const user = ((res?.users ?? []) as { id?: string; email?: string }[]).find(
 					(u) => u.email?.toLowerCase() === email
@@ -216,7 +220,7 @@
 	};
 
 	const addUserIdToCurrentGroup = async (userId: string) =>
-		addUserToGroup(localStorage.token, groupId, [userId]).catch((error) => {
+		addUserToGroup(getAccessToken(), groupId, [userId]).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -336,6 +340,15 @@
 	<div class="flex h-8 w-full shrink-0 items-center gap-2">
 		<div class="flex min-w-0 flex-1 items-center">
 			<div class="me-3 ms-1 self-center"><Search className="size-3.5" /></div>
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if query && total !== null}
+					{total === 0
+						? $i18n.t('No users were found.')
+						: total === 1
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: total })}
+				{/if}
+			</div>
 			<input
 				class="w-full rounded-e-xl bg-transparent py-1 text-sm outline-hidden"
 				data-focus-fallback
@@ -478,6 +491,11 @@
 								class="min-w-0 shrink truncate text-[0.8125rem] leading-5 text-base-800 dark:text-base-200"
 								>{user.name}</span
 							>
+							{#if user.archived_at}
+								<span class="shrink-0 text-[0.6875rem] leading-5 text-base-500 dark:text-base-400"
+									>{$i18n.t('Archived')}</span
+								>
+							{/if}
 							<span
 								class="min-w-0 flex-1 truncate text-[0.6875rem] leading-5 text-base-400 dark:text-base-500"
 								>{user.email}</span

@@ -27,7 +27,7 @@ export const uploadFile = async (
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: data
 	})
@@ -53,7 +53,9 @@ export const uploadFile = async (
 	if (res?.data?.status && stream) {
 		const connection = get(socket);
 		res.data = await new Promise((resolve) => {
+			let retryTimer: ReturnType<typeof setTimeout>;
 			const finish = (data: { status: string; error?: string }) => {
+				clearTimeout(retryTimer);
 				connection?.off('file:status', onStatus);
 				connection?.off('connect', checkStatus);
 				resolve(data);
@@ -67,9 +69,15 @@ export const uploadFile = async (
 
 			// Status may have landed before the listener was attached or while the socket was down.
 			const checkStatus = async () => {
-				const data = await getFileProcessStatus(token, res.id).catch(() => null);
-				if (!data || data.status === 'completed' || data.status === 'failed') {
-					finish(data ?? res.data);
+				clearTimeout(retryTimer);
+				const data = await getFileProcessStatus(token, res.id).catch((error) => ({
+					status: 'failed',
+					error: `${error}`
+				}));
+				if (!data) {
+					retryTimer = setTimeout(checkStatus, 5000);
+				} else if (data.status === 'completed' || data.status === 'failed') {
+					finish(data);
 				}
 			};
 
@@ -77,8 +85,8 @@ export const uploadFile = async (
 			connection?.on('connect', checkStatus);
 			checkStatus();
 		});
-		if (res.data.error) {
-			res.error = res.data.error;
+		if (res.data.status === 'failed') {
+			res.error = res.data.error || 'Failed to process file.';
 		}
 	}
 
@@ -89,16 +97,18 @@ export const uploadFile = async (
 	return res;
 };
 
+/** Null when the server could not be reached or could not answer, so the status is unknown. */
 export const getFileProcessStatus = async (token: string, id: string) => {
 	let error = null;
 	const res = await fetch(`${WEBUI_API_BASE_URL}/files/${id}/process/status`, {
 		method: 'GET',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
+			if (res.status >= 500) return null;
 			if (!res.ok)
 				throw await res
 					.json()
@@ -125,7 +135,7 @@ export const uploadDir = async (token: string) => {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -155,7 +165,7 @@ export const getFiles = async (token: string = '', content: boolean = false) => 
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -193,7 +203,7 @@ const searchFilesByPath = async (
 		content: String(content)
 	});
 	const res = await fetch(`${WEBUI_API_BASE_URL}/files/${path}?${searchParams}`, {
-		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+		headers: { Accept: 'application/json', ...(token && { authorization: `Bearer ${token}` }) }
 	});
 	if (!res.ok) {
 		const error = await res.json();
@@ -220,7 +230,7 @@ export const searchUserFiles = (
 
 const getFileCountByPath = async (path: string, token: string) => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/files/${path}`, {
-		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+		headers: { Accept: 'application/json', ...(token && { authorization: `Bearer ${token}` }) }
 	});
 	if (!res.ok) throw await res.json();
 	return res.json();
@@ -237,7 +247,7 @@ export const getFileById = async (token: string, id: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -268,7 +278,7 @@ export const updateFileDataContentById = async (token: string, id: string, conte
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			content: content
@@ -330,7 +340,7 @@ export const renameFileById = async (token: string, id: string, filename: string
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ filename })
 	})
@@ -359,7 +369,7 @@ export const deleteFileById = async (token: string, id: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -390,7 +400,7 @@ export const deleteAllFiles = async (token: string) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -435,7 +445,7 @@ export const getFileBlobById = async (
 	const response = await fetch(
 		`${WEBUI_API_BASE_URL}/files/${encodeURIComponent(id)}/content${suffix}`,
 		{
-			headers: { authorization: `Bearer ${token}` },
+			headers: { ...(token && { authorization: `Bearer ${token}` }) },
 			signal
 		}
 	);
@@ -457,7 +467,7 @@ export const getFileIndexedText = async (
 	const response = await fetch(
 		`${WEBUI_API_BASE_URL}/files/${encodeURIComponent(id)}/data/content`,
 		{
-			headers: { authorization: `Bearer ${token}` },
+			headers: { ...(token && { authorization: `Bearer ${token}` }) },
 			signal
 		}
 	);

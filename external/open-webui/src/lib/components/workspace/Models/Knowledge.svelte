@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import ModelSettingsLabel from './ModelSettingsLabel.svelte';
-	import { getContext, onMount } from 'svelte';
+	import { getContext, onMount, tick } from 'svelte';
 	import { config, settings, user } from '$lib/stores';
 	import type { AppLayoutContext } from '$lib/types';
 
@@ -16,6 +17,7 @@
 	import XMark from '$lib/components/icons/XMark.svelte';
 
 	import { uploadFile } from '$lib/apis/files';
+	import { focusIfLost, withListFocus } from '$lib/utils/listFocus';
 
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
@@ -26,6 +28,8 @@
 	let showPicker = false;
 	let picker: KnowledgeSelector;
 	let valueElement: HTMLElement | null = null;
+	let listElement: HTMLDivElement;
+	let doneButton: HTMLButtonElement;
 	const i18n = getContext('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 
@@ -83,7 +87,7 @@
 			}
 
 			// During the file upload, file content is automatically extracted.
-			const uploadedFile = await uploadFile(localStorage.token, file, metadata);
+			const uploadedFile = await uploadFile(getAccessToken(), file, metadata);
 
 			if (uploadedFile) {
 				console.log('File upload completed:', {
@@ -97,7 +101,8 @@
 					toast.warning(uploadedFile.error);
 				}
 
-				fileItem.status = 'uploaded';
+				fileItem.status = uploadedFile.error ? 'error' : 'uploaded';
+				fileItem.error = uploadedFile.error ?? '';
 				fileItem.file = uploadedFile;
 				fileItem.id = uploadedFile.id;
 				fileItem.collection_name =
@@ -232,11 +237,15 @@
 			<ChevronRight className="size-3 text-base-400" />
 		</button>
 		<div slot="selected">
-			<div class="flex flex-col pb-1">
+			<div bind:this={listElement} class="flex flex-col pb-1">
 				{#if selectedItems?.length > 0}
 					<div class="flex flex-col">
 						{#each selectedItems as file, fileIdx}
-							<Tooltip content={file.description || file.name || file.id}>
+							<Tooltip
+								content={file.status === 'error'
+									? file.error
+									: file.description || file.name || file.id}
+							>
 								<div
 									class="flex min-h-7 w-full items-center gap-2 rounded-xl px-2 py-1 text-xs font-normal text-base-900 hover:bg-base-50 dark:text-base-100 dark:hover:bg-base-800"
 								>
@@ -276,16 +285,27 @@
 										<div class="shrink-0 text-base-400 dark:text-base-500">
 											{$i18n.t('Uploading')}
 										</div>
+									{:else if file.status === 'error'}
+										<div class="shrink-0 text-base-400 dark:text-base-500">
+											{$i18n.t('Failed')}
+										</div>
 									{/if}
 
 									<button
 										{disabled}
 										type="button"
 										class="flex size-4 shrink-0 items-center justify-center text-base-400 dark:text-base-500"
+										data-focus-row={file.id ?? file.itemId}
 										aria-label={$i18n.t('Remove File')}
-										on:click={() => {
-											selectedItems = selectedItems.filter((_, idx) => idx !== fileIdx);
-										}}
+										on:click={() =>
+											withListFocus(
+												listElement,
+												file.id ?? file.itemId,
+												() => {
+													selectedItems = selectedItems.filter((_, idx) => idx !== fileIdx);
+												},
+												doneButton
+											)}
 									>
 										<XMark className="size-3" />
 									</button>
@@ -304,7 +324,10 @@
 					type="button"
 					{disabled}
 					class="text-start hover:text-base-900 dark:hover:text-base-100"
-					on:click={() => (selectedItems = [])}>{$i18n.t('Clear')}</button
+					on:click={() => {
+						selectedItems = [];
+						tick().then(() => focusIfLost(doneButton));
+					}}>{$i18n.t('Clear')}</button
 				>
 			{/if}
 			{#if $user?.role === 'admin' || $user?.permissions?.chat?.file_upload}
@@ -339,6 +362,7 @@
 					>
 				{/if}
 				<button
+					bind:this={doneButton}
 					type="button"
 					class="hover:text-base-900 dark:hover:text-base-100"
 					on:click={() => picker.close()}>{$i18n.t('Done')}</button

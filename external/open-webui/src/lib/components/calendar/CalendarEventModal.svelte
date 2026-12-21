@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import DateField from '$lib/components/common/DateField.svelte';
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -162,11 +163,6 @@
 	$: if (show) reset();
 
 	const submitHandler = async () => {
-		if (!title.trim()) {
-			toast.error($i18n.t('Title is required'));
-			return;
-		}
-
 		if (!startDate) {
 			toast.error($i18n.t('Date is required'));
 			return;
@@ -189,7 +185,7 @@
 			}
 
 			if (event && !event.meta?.automation_id) {
-				const result = await updateCalendarEvent(localStorage.token, event.id, {
+				const result = await updateCalendarEvent(getAccessToken(), event.id, {
 					calendar_id: calendarId,
 					title: title.trim(),
 					description: description.trim() || null,
@@ -217,7 +213,7 @@
 					location: location.trim() || undefined,
 					meta: { alert_minutes: alertMinutes }
 				};
-				const result = await createCalendarEvent(localStorage.token, form);
+				const result = await createCalendarEvent(getAccessToken(), form);
 				if (result) {
 					toast.success($i18n.t('Event created'));
 					dispatch('save', result);
@@ -235,7 +231,7 @@
 		if (!event || event.meta?.automation_id) return;
 		loading = true;
 		try {
-			await deleteCalendarEvent(localStorage.token, event.id);
+			await deleteCalendarEvent(getAccessToken(), event.id);
 			toast.success($i18n.t('Event deleted'));
 			dispatch('delete', event);
 			close();
@@ -248,13 +244,15 @@
 </script>
 
 <Modal ariaLabel={title || $i18n.t('Event')} size="md" bind:show onRequestClose={close}>
-	<div>
+	<form on:submit|preventDefault={submitHandler}>
 		<fieldset disabled={readOnly} class="contents">
 			<div class="dark:text-base-100 px-4 pt-3 pb-1">
 				<input
 					class="w-full text-base bg-transparent outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700"
 					type="text"
 					bind:value={title}
+					required
+					pattern=".*\S.*"
 					placeholder={$i18n.t('Event title')}
 					aria-label={$i18n.t('Event title')}
 				/>
@@ -412,8 +410,7 @@
 				{#if !readOnly}
 					<button
 						class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0 disabled:cursor-not-allowed"
-						on:click={submitHandler}
-						type="button"
+						type="submit"
 						disabled={loading}
 					>
 						{event && !event.meta?.automation_id ? $i18n.t('Save') : $i18n.t('Create')}
@@ -424,7 +421,7 @@
 				{/if}
 			</div>
 		</div>
-	</div>
+	</form>
 </Modal>
 
 <DeleteConfirmDialog

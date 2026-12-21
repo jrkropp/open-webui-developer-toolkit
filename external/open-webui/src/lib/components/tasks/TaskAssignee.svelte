@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext } from 'svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { user } from '$lib/stores';
@@ -26,11 +27,9 @@
 	const load = async () => {
 		const id = ++request;
 		loading = true;
-		const result = await getTaskAssignees(localStorage.token, folderId, query.trim()).catch(
-			() => []
-		);
+		const result = await getTaskAssignees(getAccessToken(), folderId, query.trim()).catch(() => []);
 		if (id !== request) return;
-		people = result;
+		people = result.filter((person) => !person.archived_at);
 		loading = false;
 	};
 	$: if (show) void (query, load());
@@ -41,7 +40,11 @@
 		if ((person?.id ?? null) !== (assignee?.id ?? null)) onChange(person);
 	};
 
-	$: label = assignee?.name ?? $i18n.t('Unassigned');
+	$: label = assignee
+		? assignee.archived_at
+			? `${assignee.name} (${$i18n.t('Archived')})`
+			: assignee.name
+		: $i18n.t('Unassigned');
 </script>
 
 {#snippet avatar(person: TaskPerson | null)}
@@ -112,8 +115,8 @@
 				>
 					{@render avatar(person)}
 					<span class="min-w-0 flex-1 truncate text-start"
-						>{person.name}{#if person.id === $user?.id}<span
-								class="ms-1 text-base-400 dark:text-base-500">{$i18n.t('You')}</span
+						>{person.name}{#if person.id === $user?.id}{' '}<span
+								class="text-base-400 dark:text-base-500">{$i18n.t('You')}</span
 							>{/if}</span
 					>
 					{#if assignee?.id === person.id}<Check className="size-3! shrink-0" />{/if}

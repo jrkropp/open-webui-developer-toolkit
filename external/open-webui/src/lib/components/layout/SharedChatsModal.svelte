@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import type { Writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy } from 'svelte';
@@ -6,6 +7,7 @@
 
 	import ChatsModal from './ChatsModal.svelte';
 	import UnshareAllConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import UnshareConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Spinner from '../common/Spinner.svelte';
 
 	const i18n: Writable<any> = getContext('i18n');
@@ -27,6 +29,8 @@
 	let searchController: AbortController;
 
 	let showUnshareAllConfirmDialog = false;
+	let showUnshareConfirmDialog = false;
+	let unshareChatId = '';
 
 	let filter: any = {};
 	$: filter = {
@@ -55,7 +59,7 @@
 		chatListLoading = false;
 
 		const loadChats = async () => {
-			const res = await getSharedChatList(localStorage.token, page, filter, signal);
+			const res = await getSharedChatList(getAccessToken(), page, filter, signal);
 			if (signal.aborted) return;
 			chatList = res;
 			allChatsLoaded = (chatList ?? []).length === 0;
@@ -74,7 +78,7 @@
 		chatListLoading = true;
 		page += 1;
 
-		const newChatList = await getSharedChatList(localStorage.token, page, filter, signal);
+		const newChatList = await getSharedChatList(getAccessToken(), page, filter, signal);
 		if (signal.aborted) return;
 		allChatsLoaded = newChatList.length === 0;
 
@@ -86,7 +90,7 @@
 	};
 
 	const unshareHandler = async (chatId: string) => {
-		const res = await deleteSharedChatById(localStorage.token, chatId).catch((error) => {
+		const res = await deleteSharedChatById(getAccessToken(), chatId).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -103,7 +107,7 @@
 	const unshareAllHandler = async () => {
 		loading = true;
 		try {
-			await unshareAllChats(localStorage.token);
+			await unshareAllChats(getAccessToken());
 			toast.success($i18n.t('All shared chats have been unshared.'));
 			onUpdate();
 			await searchHandler();
@@ -134,6 +138,14 @@
 	}}
 />
 
+<UnshareConfirmDialog
+	bind:show={showUnshareConfirmDialog}
+	confirmLabel={$i18n.t('Unshare Chat')}
+	on:confirm={() => {
+		unshareHandler(unshareChatId);
+	}}
+/>
+
 <ChatsModal
 	bind:show
 	bind:query
@@ -150,7 +162,10 @@
 		searchHandler();
 	}}
 	loadHandler={loadMoreChats}
-	{unshareHandler}
+	unshareHandler={(chatId: string) => {
+		unshareChatId = chatId;
+		showUnshareConfirmDialog = true;
+	}}
 >
 	<div slot="footer">
 		<div class="flex flex-wrap text-sm font-normal gap-1.5 mt-2 m-1 justify-end w-full">

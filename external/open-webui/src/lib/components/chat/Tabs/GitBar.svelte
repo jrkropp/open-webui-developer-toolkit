@@ -6,10 +6,12 @@
 		gitRequest,
 		gitAction,
 		gitRemoteWebUrl,
+		needsGitSignIn,
 		type GitStatus,
 		type GitFile,
 		type GitCommit,
-		type GitBranch
+		type GitBranch,
+		type GitHost
 	} from '$lib/apis/machines/git';
 	import { copyToClipboard } from '$lib/utils';
 	import { settings } from '$lib/stores';
@@ -24,6 +26,7 @@
 	import GitPullRequests from './GitPullRequests.svelte';
 	import GitListDivider from './GitListDivider.svelte';
 	import GitIssues from './GitIssues.svelte';
+	import MachineSettingsModal from '../MachineSettingsModal.svelte';
 	import { relativeTime } from './gitPanel';
 
 	export let target: MachineTarget | null = null;
@@ -44,16 +47,11 @@
 	export let diffMode: 'unified' | 'split' = 'unified';
 	export let hideWhitespace = false;
 	let view: 'changes' | 'history' | 'pull requests' | 'issues' = initialView?.view ?? 'changes';
-	let github: {
-		available: boolean;
-		default_branch?: string;
-		issues?: boolean;
-		open_pull_requests?: number | null;
-		open_issues?: number | null;
-	} | null = null;
-	$: openPullRequests = github?.open_pull_requests ?? null;
-	$: openIssues = github?.issues ? (github.open_issues ?? null) : null;
-	let githubRoot = '';
+	let gitHost: GitHost | null = null;
+	$: openPullRequests = gitHost?.open_pull_requests ?? null;
+	$: openIssues = gitHost?.issues ? (gitHost.open_issues ?? null) : null;
+	let gitHostRoot = '';
+	let showGitAccounts = false;
 	let selected: { path: string; staged: boolean; untracked: boolean } | null = null;
 	let selectedCommit: GitCommit | null = null;
 	let diff = '';
@@ -111,11 +109,15 @@
 	let generation = 0;
 	let diffGeneration = 0;
 	let stopWatching: (() => void) | undefined;
+	let watchedRoot = '';
+	let repoRoot = '';
 	let watchError = '';
 	let gitEnabled = false;
+	let eventsEnabled = false;
 	let configuration = 0;
 	let pending: Promise<void> | null = null;
 	let syncAction: 'publish' | 'pull' | 'push' | 'fetch';
+	let pushAction: 'push' | 'publish';
 	let syncFeedback: typeof syncAction | null = null;
 	let syncComplete = false;
 	let syncFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -136,19 +138,28 @@
 	$: allStaged =
 		!!status?.files.length && status.files.every((file) => stageStates.get(file.path) === true);
 	$: someStaged = staged.length > 0 && !allStaged;
+	$: commitCount = staged.length || (status?.files.length ?? 0);
+	$: canCommit = commitCount > 0 && !!summary.trim();
+	$: commitMessage = [summary.trim(), description.trim()].filter(Boolean).join('\n\n');
+	$: pushAction = status?.upstream ? 'push' : 'publish';
+	$: canPushAfterCommit =
+		!!status &&
+		status.branch !== '(detached)' &&
+		((!!status.upstream && status.behind === 0) || (!status.upstream && !!status.remote_url));
 	$: additions = status?.files.reduce((sum, file) => sum + file.additions, 0) ?? 0;
 	$: deletions = status?.files.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
 	$: branchLabel = status?.branch === '(detached)' ? status.head?.slice(0, 7) : status?.branch;
 	$: remoteWebUrl = gitRemoteWebUrl(status?.remote_url);
-	$: remoteHost = remoteWebUrl ? new URL(remoteWebUrl).hostname : '';
-	$: remotePlatform =
-		remoteHost === 'github.com'
+	$: remoteHost = remoteWebUrl ? new URL(remoteWebUrl).hostname : (gitHost?.host ?? '');
+	$: remotePlatform = gitHost?.provider
+		? { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea', forgejo: 'Forgejo' }[gitHost.provider]
+		: remoteHost === 'github.com'
 			? 'GitHub'
 			: remoteHost.includes('gitlab')
 				? 'GitLab'
 				: remoteHost === 'bitbucket.org'
 					? 'Bitbucket'
-					: remoteHost;
+					: remoteHost || 'GitHub';
 	$: syncAction = !status?.upstream
 		? 'publish'
 		: status.behind > 0
@@ -157,7 +168,26 @@
 				? 'push'
 				: 'fetch';
 	$: syncLabel = { publish: 'Publish', pull: 'Pull', push: 'Push', fetch: 'Fetch' }[syncAction];
-	// Extraction hints for the dynamic feedback labels below.
+	// Extraction hints for dynamic Git labels.
+	// $i18n.t('Changes')
+	// $i18n.t('Issues')
+	// $i18n.t('Pull requests')
+	// $i18n.t('Unstage all')
+	// $i18n.t('Stage all')
+	// $i18n.t('changed file')
+	// $i18n.t('changed files')
+	// $i18n.t('Unstage')
+	// $i18n.t('Stage')
+	// $i18n.t('Commit {{count}} file to {{branch}}')
+	// $i18n.t('Commit {{count}} files to {{branch}}')
+	// $i18n.t('Commit & Publish')
+	// $i18n.t('Commit & Push')
+	// $i18n.t('Publish')
+	// $i18n.t('Push')
+	// $i18n.t('Select a commit to view changes')
+	// $i18n.t('Select a file to view changes')
+	// $i18n.t('Pull')
+	// $i18n.t('Fetch')
 	// $i18n.t('Published')
 	// $i18n.t('Pulled')
 	// $i18n.t('Pushed')
@@ -197,54 +227,95 @@
 		params: Record<string, string> = {},
 		body?: Record<string, unknown>
 	) => gitRequest<T>(target!, status?.root ?? directory, operation, params, body);
+	const stopWatcher = () => {
+		stopWatching?.();
+		stopWatching = undefined;
+		watchedRoot = '';
+		watchError = '';
+	};
 	const refresh = (force = false): Promise<void> => {
 		if (!target || !active || !gitEnabled || (!force && document.hidden)) return Promise.resolve();
 		if (pending) return pending;
-		const current = generation;
-		const task = gitRequest<GitStatus>(target, directory, 'status')
+		let current = generation;
+		const requestedDirectory = directory;
+		const task = gitRequest<GitStatus>(target, requestedDirectory, 'status')
 			.then((next) => {
 				if (current !== generation) return;
 				detectionError = '';
-				if (status?.root && status.root !== next.root) resetSelection();
+				const nextRoot = next.is_repo ? (next.root ?? '') : '';
+				if (repoRoot && repoRoot !== nextRoot) {
+					current = ++generation;
+					resetRepoState();
+				}
+				repoRoot = nextRoot;
 				status = next;
-				if (next.root && next.root !== githubRoot) {
-					githubRoot = next.root;
-					github = null;
-					void loadGitHub();
+				const watchTarget = next.is_repo ? (next.root ?? requestedDirectory) : requestedDirectory;
+				if (watchTarget !== watchedRoot) {
+					stopWatcher();
+					if (watchTarget && eventsEnabled) {
+						const version = configuration;
+						watchedRoot = watchTarget;
+						stopWatching = watchMachineFiles(
+							target!,
+							watchTarget,
+							async () => {
+								// An event arriving during a status request must refresh after that request.
+								await pending;
+								if (version === configuration && watchedRoot === watchTarget && mounted)
+									await refresh();
+							},
+							(message) => {
+								watchError = message;
+							}
+						);
+					}
+				}
+				if (next.root && next.root !== gitHostRoot) {
+					gitHostRoot = next.root;
+					gitHost = null;
+					void loadGitHost();
+				} else if (!next.is_repo) {
+					gitHost = null;
+					gitHostRoot = '';
 				}
 				if (
 					selected &&
 					!(next.files ?? []).some(
 						(file) =>
-							file.path === selected?.path && (selected.staged ? file.staged : file.unstaged)
+							file.path === selected?.path &&
+							(pendingStaging?.paths.has(file.path) ||
+								(selected.staged ? file.staged : file.unstaged))
 					)
 				)
 					resetSelection();
 			})
 			.catch((reason) => {
 				if (current === generation) {
+					stopWatcher();
 					status = null;
 					detectionError = String(reason instanceof Error ? reason.message : reason);
 				}
 			})
 			.finally(() => {
-				if (current === generation) pending = null;
+				if (pending === task) pending = null;
 			});
 		pending = task;
 		return task;
 	};
-	// What `gh` reports for this repo: availability, default branch, issues, and open counts.
+	// The repo's GitHub, GitLab, Gitea or Forgejo host: availability, account, default branch, and open counts.
 	// A refresh after a change keeps the last known values if it fails.
-	const loadGitHub = async (refreshing = false) => {
+	const loadGitHost = async (refreshing = false) => {
 		const current = generation;
-		const root = githubRoot;
+		const root = gitHostRoot;
 		try {
-			const data = await request<NonNullable<typeof github>>('pr/capabilities');
-			if (current === generation && root === githubRoot) github = data;
+			const data = await request<GitHost>('pr/capabilities');
+			if (current === generation && root === gitHostRoot) gitHost = data;
 		} catch {
-			if (!refreshing && current === generation && root === githubRoot) github = null;
+			if (!refreshing && current === generation && root === gitHostRoot) gitHost = null;
 		}
 	};
+	// A host the repository uses that this machine isn't signed in to.
+	$: signInHost = gitHost?.provider && gitHost.host && !gitHost.available ? gitHost.host : null;
 	const resetSelection = () => {
 		++diffGeneration;
 		selected = null;
@@ -252,67 +323,72 @@
 		diff = '';
 		loadingDiff = false;
 	};
+	const resetRepoState = () => {
+		view = 'changes';
+		clearSyncFeedback();
+		summary = description = '';
+		commits = [];
+		branches = [];
+		worktrees = [];
+		picked = new Set();
+		pickAnchor = null;
+		error = '';
+		pendingStaging = null;
+		discarding = null;
+		showBranches =
+			showWorktrees =
+			showRename =
+			showUncommit =
+			showDeleteBranch =
+			confirmDiscard =
+				false;
+		actionBranch = null;
+		discardFiles = [];
+		expanded = standalone;
+		resetSelection();
+	};
 	const configure = async (key: string, enabled: boolean) => {
 		const version = ++configuration;
-		stopWatching?.();
-		stopWatching = undefined;
-		watchError = '';
+		stopWatcher();
 		gitEnabled = false;
+		eventsEnabled = false;
 		if (key !== context) {
 			const restoring = !context && initialView;
-			clearSyncFeedback();
-			pendingStaging = null;
-			discarding = null;
-			picked = new Set();
-			pickAnchor = null;
+			resetRepoState();
 			context = key;
 			++generation;
 			pending = null;
 			status = null;
-			error = '';
+			repoRoot = '';
 			detectionError = '';
-			expanded = standalone || (restoring?.expanded ?? false);
-			showBranches =
-				showWorktrees =
-				showRename =
-				showUncommit =
-				showDeleteBranch =
-				confirmDiscard =
-					false;
-			summary = restoring?.summary ?? '';
-			description = restoring?.description ?? '';
-			commits = [];
-			github = null;
-			githubRoot = '';
-			view = restoring?.view ?? 'changes';
-			resetSelection();
+			gitHost = null;
+			gitHostRoot = '';
+			if (restoring) {
+				expanded = standalone || (restoring.expanded ?? false);
+				summary = restoring.summary ?? '';
+				description = restoring.description ?? '';
+				view = restoring.view ?? 'changes';
+			}
 		}
 		if (enabled && target) {
 			const features = await getMachineFeatures(target);
 			if (version !== configuration || !mounted) return;
 			gitEnabled = features.git === true;
+			eventsEnabled = features.events === true;
 			if (!gitEnabled) {
 				status = null;
 				return;
 			}
 			void refresh();
-			if (features.events !== true) return;
-			const current = generation;
-			stopWatching = watchMachineFiles(
-				target,
-				directory,
-				async () => {
-					// An event arriving during a status request must refresh after that request.
-					await pending;
-					if (current === generation) await refresh();
-				},
-				(message) => {
-					watchError = message;
-				}
-			);
 		}
 	};
-	$: configure(JSON.stringify([target, chatId, directory]), mounted && active);
+	const refreshDirectory = async (nextDirectory: string) => {
+		const version = configuration;
+		await pending;
+		if (version === configuration && directory === nextDirectory) await refresh();
+	};
+	$: configure(JSON.stringify([target, chatId]), mounted && active);
+	$: refreshDirectory(directory);
 
 	const selectFile = async (file: GitFile, staged: boolean) => {
 		resetSelection();
@@ -383,6 +459,8 @@
 	const act = async (action: string, fields: Record<string, unknown> = {}) => {
 		if (busy) return;
 		const current = generation;
+		const root = status?.root ?? directory;
+		let mutated = false;
 		clearSyncFeedback();
 		if (action === 'fetch' || action === 'pull' || action === 'push' || action === 'publish')
 			syncFeedback = action;
@@ -392,25 +470,47 @@
 		busy = true;
 		error = '';
 		try {
-			const result = await gitAction<{ path?: string }>(
-				target!,
-				status?.root ?? directory,
-				action,
-				fields
-			);
-			if (current !== generation) return;
-			if (action === 'commit') summary = description = '';
+			let result: { path?: string } = {};
+			if (action === 'commit') {
+				if (staged.length === 0 && status?.files.length) {
+					const stagePaths = paths(status.files);
+					pendingStaging = { action: 'stage', paths: new Set(stagePaths) };
+					await gitAction(target!, root, 'stage', { paths: stagePaths });
+					if (current !== generation) return;
+					pendingStaging = null;
+					mutated = true;
+				}
+				await gitAction(target!, root, 'commit', { message: fields.message });
+				if (current !== generation) return;
+				mutated = true;
+				summary = description = '';
+				const push = fields.push as 'push' | 'publish' | undefined;
+				if (push) {
+					syncFeedback = push;
+					await gitAction(target!, root, push, {});
+					if (current !== generation) return;
+				}
+			} else {
+				result = await gitAction<{ path?: string }>(target!, root, action, fields);
+				if (current !== generation) return;
+			}
 			if (action === 'discard') {
 				picked = new Set();
 				pickAnchor = null;
 			}
 			showBranches = false;
 			showWorktrees = false;
-			resetSelection();
 			await pending;
 			if (current !== generation) return;
+			if (action !== 'stage' && action !== 'unstage') {
+				resetSelection();
+			}
 			await refresh(true);
 			if (current !== generation) return;
+			if (selected && pendingStaging?.paths.has(selected.path)) {
+				const updated = status?.files.find((file) => file.path === selected?.path);
+				if (updated) void selectFile(updated, updated.staged);
+			}
 			if (view === 'history') await loadHistory();
 			if (current !== generation) return;
 			if (syncFeedback) {
@@ -424,6 +524,10 @@
 			if (current === generation) {
 				clearSyncFeedback();
 				error = String(reason instanceof Error ? reason.message : reason);
+				if (mutated) {
+					await pending;
+					if (current === generation) await refresh(true);
+				}
 			}
 		} finally {
 			if (current === generation) pendingStaging = discarding = null;
@@ -497,7 +601,7 @@
 		++configuration;
 		++generation;
 		++diffGeneration;
-		stopWatching?.();
+		stopWatcher();
 	});
 </script>
 
@@ -551,18 +655,21 @@
 					class="group/selector flex min-w-0 max-w-32 shrink items-center gap-1.5 h-6 -ms-1.5 px-1.5 rounded-md hover:text-base-700 dark:hover:text-base-300 transition-colors duration-75"
 					aria-label={$i18n.t('Switch branch')}
 					disabled={busy}
-					><Icon name="git-branch" size={12} /><span
+					><Icon name="git-branch" class="size-3" /><span
 						class="min-w-0 truncate whitespace-nowrap text-[0.6875rem] text-base-600 dark:text-base-400 group-hover/selector:text-base-700 dark:group-hover/selector:text-base-300"
 						>{branchLabel}</span
-					><Icon name="chevron-down" size={9} /></button
+					><Icon name="chevron-down" class="size-2.25" /></button
 				>
 				<div slot="content">
 					<DropdownMenu className="w-56 text-xs">
 						<div class="flex items-center gap-1.5 h-6 mt-0.5 mx-2">
-							<Icon name="search" size={13} class="text-base-300 dark:text-base-600" /><input
+							<Icon name="search" class="size-3.25 text-base-300 dark:text-base-600" /><input
 								class="min-w-0 flex-1 bg-transparent text-[0.6875rem] text-base-500 dark:text-base-400 placeholder:text-base-300 dark:placeholder:text-base-600 outline-none"
 								aria-label={$i18n.t('Search branches')}
 								placeholder={$i18n.t('Search branches')}
+								autocapitalize="off"
+								autocorrect="off"
+								spellcheck="false"
 								bind:value={branchSearch}
 							/>
 						</div>
@@ -580,19 +687,18 @@
 										class="flex items-center gap-2 min-w-0 flex-1 h-full px-2 text-inherit"
 										disabled={busy || branch.current}
 										on:click={() => act('checkout', { branch: branch.name })}
-										><Icon name="git-branch" size={14} /><span class="flex-1 text-start truncate"
-											>{branch.name}</span
+										><Icon name="git-branch" class="size-3.5" /><span
+											class="flex-1 text-start truncate">{branch.name}</span
 										>{#if branch.current}<Icon
 												name="check"
-												size={12}
-												class="text-base-400 dark:text-base-500"
+												class="size-3 text-base-400 dark:text-base-500"
 											/>{/if}</button
 									>
 									<Dropdown side="top" align="end" closeOnSelect>
 										<button
 											class="flex items-center justify-center w-5 h-5 me-0.5 rounded-lg shrink-0 text-base-400 hover:text-base-600 dark:hover:text-base-300 hover:bg-base-100/30 dark:hover:bg-base-800/20"
 											aria-label={`${$i18n.t('Branch actions')} ${branch.name}`}
-											><Icon name="three-dots" size={12} /></button
+											><Icon name="three-dots" class="size-3" /></button
 										>
 										<div slot="content">
 											<DropdownMenu className="w-40">
@@ -602,14 +708,17 @@
 															actionBranch = branch;
 															showBranches = false;
 															showRename = true;
-														}}><Icon name="pencil" size={13} />{$i18n.t('Rename')}</button
+														}}><Icon name="pencil" class="size-3.25" />{$i18n.t('Rename')}</button
 													>{/if}
 												<button
 													on:click={async () => {
 														if (!(await copyToClipboard(branch.name))) {
 															error = $i18n.t('Could not copy branch name');
 														}
-													}}><Icon name="copy" size={13} />{$i18n.t('Copy branch name')}</button
+													}}
+													><Icon name="copy" class="size-3.25" />{$i18n.t(
+														'Copy branch name'
+													)}</button
 												>
 												{#if branch.is_local !== false && !branch.current}<button
 														disabled={busy}
@@ -617,7 +726,7 @@
 															actionBranch = branch;
 															showBranches = false;
 															showDeleteBranch = true;
-														}}><Icon name="xmark" size={13} />{$i18n.t('Delete')}</button
+														}}><Icon name="xmark" class="size-3.25" />{$i18n.t('Delete')}</button
 													>{/if}
 											</DropdownMenu>
 										</div>
@@ -629,24 +738,28 @@
 								class="flex items-center gap-2 h-7 px-2"
 								on:submit|preventDefault={() => act('branch', { branch: newBranch })}
 							>
-								<Icon name="git-branch" size={14} class="text-base-400" /><input
+								<Icon name="git-branch" class="size-3.5 text-base-400" /><input
 									class="min-w-0 flex-1 bg-transparent text-xs outline-none text-base-900 dark:text-base-0"
 									aria-label={$i18n.t('New branch')}
 									placeholder={$i18n.t('New branch')}
+									autocapitalize="off"
+									autocorrect="off"
+									spellcheck="false"
 									bind:value={newBranch}
 								/><button disabled={busy || !newBranch.trim()} aria-label={$i18n.t('Create branch')}
-									><Icon name="check" size={12} /></button
+									><Icon name="check" class="size-3" /></button
 								><button
 									type="button"
 									aria-label={$i18n.t('Cancel')}
-									on:click={() => (creatingBranch = false)}><Icon name="xmark" size={12} /></button
+									on:click={() => (creatingBranch = false)}
+									><Icon name="xmark" class="size-3" /></button
 								>
 							</form>
 						{:else}<div>
 								<button
 									class="flex items-center gap-2 w-full h-7 px-2 rounded-xl text-xs text-base-600 dark:text-base-300 hover:bg-base-50 dark:hover:bg-base-0/5"
 									on:click={() => (creatingBranch = true)}
-									><Icon name="plus" size={14} />{$i18n.t('New branch')}</button
+									><Icon name="plus" class="size-3.5" />{$i18n.t('New branch')}</button
 								>
 							</div>{/if}
 					</DropdownMenu>
@@ -658,18 +771,21 @@
 					aria-label={$i18n.t('Worktrees')}
 					disabled={busy}
 				>
-					<Icon name="folder" size={12} /><span
+					<Icon name="folder" class="size-3" /><span
 						class="min-w-0 truncate whitespace-nowrap text-[0.6875rem] text-base-500 dark:text-base-500 group-hover/selector:text-base-700 dark:group-hover/selector:text-base-300"
 						>{status.root?.split('/').pop()}</span
-					><Icon name="chevron-down" size={9} />
+					><Icon name="chevron-down" class="size-2.25" />
 				</button>
 				<div slot="content">
 					<DropdownMenu className="w-56 text-xs">
 						<div class="flex items-center gap-1.5 h-6 mt-0.5 mx-2">
-							<Icon name="search" size={13} class="text-base-300 dark:text-base-600" /><input
+							<Icon name="search" class="size-3.25 text-base-300 dark:text-base-600" /><input
 								class="min-w-0 flex-1 bg-transparent text-[0.6875rem] text-base-500 dark:text-base-400 placeholder:text-base-300 dark:placeholder:text-base-600 outline-none"
 								aria-label={$i18n.t('Search worktrees')}
 								placeholder={$i18n.t('Search worktrees')}
+								autocapitalize="off"
+								autocorrect="off"
+								spellcheck="false"
 								bind:value={worktreeSearch}
 							/>
 						</div>
@@ -685,12 +801,13 @@
 										showWorktrees = false;
 										onOpenDirectory(tree.path);
 									}}
-									><Icon name="folder" size={14} /><span class="min-w-0 flex-1 text-start truncate"
+									><Icon name="folder" class="size-3.5" /><span
+										class="min-w-0 flex-1 text-start truncate"
 										>{tree.branch || tree.path.split('/').pop()}</span
 									><span
 										class="min-w-0 max-w-[45%] truncate text-[0.6875rem] text-base-300 dark:text-base-600"
 										>{tree.path}</span
-									>{#if tree.current}<Icon name="check" size={12} />{/if}</button
+									>{#if tree.current}<Icon name="check" class="size-3" />{/if}</button
 								>{/each}
 						</div>
 						{#if creatingWorktree}<form
@@ -702,11 +819,17 @@
 									class="w-full h-6 bg-transparent text-xs outline-none"
 									aria-label={$i18n.t('Worktree branch')}
 									placeholder={$i18n.t('New branch')}
+									autocapitalize="off"
+									autocorrect="off"
+									spellcheck="false"
 									bind:value={worktreeBranch}
 								/><input
 									class="w-full h-6 bg-transparent text-xs outline-none"
 									aria-label={$i18n.t('Worktree directory')}
 									placeholder={$i18n.t('Worktree directory')}
+									autocapitalize="off"
+									autocorrect="off"
+									spellcheck="false"
 									bind:value={worktreePath}
 								/>
 								<div class="flex items-center justify-end gap-2">
@@ -721,7 +844,7 @@
 								<button
 									class="flex items-center gap-2 w-full h-7 px-2 rounded-xl text-xs text-base-600 dark:text-base-300 hover:bg-base-50 dark:hover:bg-base-0/5"
 									on:click={() => (creatingWorktree = true)}
-									><Icon name="plus" size={14} />{$i18n.t('New worktree')}</button
+									><Icon name="plus" class="size-3.5" />{$i18n.t('New worktree')}</button
 								>
 							</div>{/if}
 					</DropdownMenu>
@@ -773,7 +896,7 @@
 						class:git-fetching={busy && syncFeedback === 'fetch'}
 						class:git-pulling={busy && syncFeedback === 'pull'}
 						class:git-pushing={busy && (syncFeedback === 'push' || syncFeedback === 'publish')}
-						><Icon name={syncIcon} size={10} /></span
+						><Icon name={syncIcon} class="size-2.5" /></span
 					></button
 				>
 			</Tooltip>
@@ -790,7 +913,7 @@
 						class="flex h-6 w-5 items-center justify-center text-base-400 hover:text-base-600 dark:hover:text-base-300 shrink-0 transition-colors duration-75"
 						aria-label={$i18n.t('Open in tab')}
 						on:click={() => onOpenTab?.(status?.root ?? directory)}
-						><Icon name="arrow-up-right" size={13} /></button
+						><Icon name="arrow-up-right" class="size-3.25" /></button
 					>
 				</Tooltip>
 			{/if}
@@ -799,7 +922,7 @@
 					class="flex h-6 w-5 items-center justify-center text-base-500 dark:text-base-400 hover:text-base-700 dark:hover:text-base-200 ms-0.5 shrink-0"
 					aria-label={expanded ? $i18n.t('Collapse Git panel') : $i18n.t('Expand Git panel')}
 					on:click={toggle}
-					><Icon name={expanded ? 'chevron-down' : 'chevron-up'} size={14} /></button
+					><Icon name={expanded ? 'chevron-down' : 'chevron-up'} class="size-3.5" /></button
 				>
 			{/if}
 		</div>
@@ -808,6 +931,12 @@
 				class="px-3 py-2 text-xs text-base-500 dark:text-base-400 break-words"
 			>
 				{error}
+				{#if target && gitHost?.host && needsGitSignIn(error)}<button
+						type="button"
+						class="ms-1 underline decoration-base-300 underline-offset-2 hover:text-base-700 dark:decoration-base-700 dark:hover:text-base-200"
+						on:click={() => (showGitAccounts = true)}
+						>{$i18n.t('Sign in to {{host}}…', { host: gitHost.host })}</button
+					>{/if}
 			</div>{/if}
 		{#if expanded}
 			<div
@@ -817,35 +946,39 @@
 				style:height={standalone ? null : `${height + 32}px`}
 			>
 				<div
-					class="flex items-center gap-0.5 px-1 h-8 shrink-0 border-b border-base-100/50 dark:border-base-0/2"
+					class="flex min-w-0 items-center gap-0.5 px-1 h-8 shrink-0 border-b border-base-100/50 dark:border-base-0/2"
 				>
-					{#each ['changes', 'history', ...(github?.available ? [...(github.issues ? ['issues'] : []), 'pull requests'] : [])] as section}<button
-							class="px-2.5 py-0.5 shrink-0 rounded-md text-[0.6875rem] font-normal transition-colors duration-75 {view ===
-							section
-								? 'bg-base-100/40 dark:bg-base-800/25 text-base-900 dark:text-base-0'
-								: 'text-base-400 hover:text-base-600 dark:hover:text-base-300'}"
-							on:click={() => {
-								view = section as typeof view;
-								resetSelection();
-								if (view === 'history') void loadHistory();
-							}}
-							>{$i18n.t(
-								section === 'changes'
-									? 'Changes'
-									: section === 'history'
-										? 'History'
-										: section === 'issues'
-											? 'Issues'
-											: 'Pull requests'
-							)}{#if section === 'changes' && status.files.length}<span
-									class="ms-1 text-base-400 dark:text-base-500">{status.files.length}</span
-								>{:else if section === 'pull requests' && openPullRequests}<span
-									class="ms-1 text-base-400 dark:text-base-500">{openPullRequests}</span
-								>{:else if section === 'issues' && openIssues}<span
-									class="ms-1 text-base-400 dark:text-base-500">{openIssues}</span
-								>{/if}</button
-						>{/each}
-					<div class="flex-1"></div>
+					<div
+						data-swipe-no-gesture
+						class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto scrollbar-hidden"
+					>
+						{#each ['changes', 'history', ...(gitHost?.available ? [...(gitHost.issues ? ['issues'] : []), 'pull requests'] : signInHost ? ['pull requests'] : [])] as section}<button
+								class="px-2.5 py-0.5 shrink-0 rounded-md text-[0.6875rem] font-normal transition-colors duration-75 {view ===
+								section
+									? 'bg-base-100/40 dark:bg-base-800/25 text-base-900 dark:text-base-0'
+									: 'text-base-400 hover:text-base-600 dark:hover:text-base-300'}"
+								on:click={() => {
+									view = section as typeof view;
+									resetSelection();
+									if (view === 'history') void loadHistory();
+								}}
+								>{$i18n.t(
+									section === 'changes'
+										? 'Changes'
+										: section === 'history'
+											? 'History'
+											: section === 'issues'
+												? 'Issues'
+												: 'Pull requests'
+								)}{#if section === 'changes' && status.files.length}<span
+										class="ms-1 text-base-400 dark:text-base-500">{status.files.length}</span
+									>{:else if section === 'pull requests' && openPullRequests}<span
+										class="ms-1 text-base-400 dark:text-base-500">{openPullRequests}</span
+									>{:else if section === 'issues' && openIssues}<span
+										class="ms-1 text-base-400 dark:text-base-500">{openIssues}</span
+									>{/if}</button
+							>{/each}
+					</div>
 					{#if remoteWebUrl}
 						<Tooltip content={$i18n.t('View on {{platform}}', { platform: remotePlatform })}>
 							<a
@@ -853,15 +986,16 @@
 								target="_blank"
 								rel="noopener noreferrer"
 								aria-label={$i18n.t('View on {{platform}}', { platform: remotePlatform })}
-								class="flex items-center justify-center w-5 h-4 py-0.5 rounded-md text-base-400 hover:text-base-600 dark:hover:text-base-300"
-								><Icon name="external-link" size={10} /></a
+								class="flex shrink-0 items-center justify-center w-5 h-4 py-0.5 rounded-md text-base-400 hover:text-base-600 dark:hover:text-base-300"
+								><Icon name="external-link" class="size-2.5" /></a
 							>
 						</Tooltip>
 					{/if}
 					<Dropdown side="top" align="end">
 						<button
-							class="flex items-center justify-center w-5 h-4 py-0.5 rounded-md text-base-400 hover:text-base-600 dark:hover:text-base-300"
-							aria-label={$i18n.t('Diff settings')}><Icon name="settings" size={10} /></button
+							class="flex shrink-0 items-center justify-center w-5 h-4 py-0.5 rounded-md text-base-400 hover:text-base-600 dark:hover:text-base-300"
+							aria-label={$i18n.t('Diff settings')}
+							><Icon name="settings" class="size-2.5" /></button
 						>
 						<div slot="content">
 							<DropdownMenu className="w-48"
@@ -870,7 +1004,7 @@
 										class="flex h-6 w-full items-center gap-2 rounded-xl px-2 text-start text-xs text-base-500 dark:text-base-400 hover:bg-base-100 dark:hover:bg-base-0/6"
 										aria-pressed={hideWhitespace}
 										on:click={() => (hideWhitespace = !hideWhitespace)}
-										><Icon name="code" size={13} /><span class="min-w-0 flex-1 truncate"
+										><Icon name="code" class="size-3.25" /><span class="min-w-0 flex-1 truncate"
 											>{$i18n.t('Hide whitespace')}</span
 										><span
 											class="relative h-3.5 w-6 rounded-full {hideWhitespace
@@ -894,17 +1028,55 @@
 												? 'bg-base-100 dark:bg-base-0/6 text-base-900 dark:text-base-0'
 												: 'text-base-500 dark:text-base-400'}"
 											on:click={() => (diffMode = mode as typeof diffMode)}
-											><Icon name={mode === 'unified' ? 'list' : 'split-view'} size={13} /><span
-												class="flex-1">{$i18n.t(mode === 'unified' ? 'Unified' : 'Split')}</span
-											>{#if diffMode === mode}<Icon name="check" size={11} />{/if}</button
+											><Icon
+												name={mode === 'unified' ? 'list' : 'split-view'}
+												class="size-3.25"
+											/><span class="flex-1"
+												>{$i18n.t(mode === 'unified' ? 'Unified' : 'Split')}</span
+											>{#if diffMode === mode}<Icon name="check" class="size-2.75" />{/if}</button
 										>{/each}
+									{#if gitHost?.account}
+										<div
+											class="px-2 pb-0.5 pt-1 text-[0.625rem] leading-none uppercase text-base-400 dark:text-base-600"
+										>
+											{remotePlatform}
+										</div>
+										<div
+											class="flex h-6 items-center gap-2 px-2 text-xs text-base-500 dark:text-base-400"
+										>
+											<Icon name="user" class="size-3.25" /><span class="min-w-0 flex-1 truncate"
+												>{$i18n.t('Signed in as {{account}}', { account: gitHost.account })}</span
+											>
+										</div>
+										<button
+											class="flex h-6 w-full items-center gap-2 rounded-xl px-2 text-start text-xs text-base-500 dark:text-base-400 hover:bg-base-100 dark:hover:bg-base-0/6"
+											on:click={() => (showGitAccounts = true)}
+											><Icon name="git-branch" class="size-3.25" /><span class="flex-1"
+												>{$i18n.t('Git accounts')}</span
+											></button
+										>
+									{/if}
 								</div></DropdownMenu
 							>
 						</div>
 					</Dropdown>
 				</div>
 				<div class="flex min-h-0 flex-1 overflow-hidden" bind:clientWidth={splitWidth}>
-					{#if view === 'pull requests' && target && status.root}
+					{#if view === 'pull requests' && signInHost}
+						<div
+							class="flex flex-1 flex-col items-center justify-center gap-1 px-4 text-center text-xs text-base-500 dark:text-base-400"
+						>
+							<div>
+								{$i18n.t('Sign in to {{host}} to see pull requests.', { host: signInHost })}
+							</div>
+							<button
+								type="button"
+								class="underline decoration-base-300 underline-offset-2 hover:text-base-700 dark:decoration-base-700 dark:hover:text-base-200"
+								on:click={() => (showGitAccounts = true)}
+								>{$i18n.t('Sign in to {{host}}…', { host: signInHost })}</button
+							>
+						</div>
+					{:else if view === 'pull requests' && target && status.root}
 						{#key status.root}<GitPullRequests
 								listWidth={effectiveListWidth}
 								{maxListWidth}
@@ -914,11 +1086,12 @@
 								{target}
 								directory={status.root}
 								branch={status.branch}
-								defaultBranch={github?.default_branch ?? 'main'}
+								defaultBranch={gitHost?.default_branch ?? 'main'}
+								platform={remotePlatform}
 								onDraft={onDraftPrompt}
 								onChange={() => {
 									void refresh(true);
-									void loadGitHub(true);
+									void loadGitHost(true);
 								}}
 							/>{/key}
 					{:else if view === 'issues' && target && status.root}
@@ -929,7 +1102,9 @@
 								{target}
 								directory={status.root}
 								onDraft={onDraftPrompt}
-								onChange={() => void loadGitHub(true)}
+								platform={remotePlatform}
+								closeReasons={(gitHost?.provider ?? 'github') === 'github'}
+								onChange={() => void loadGitHost(true)}
 							/>{/key}
 					{:else}
 						<div
@@ -963,8 +1138,7 @@
 														: ''}"
 												>{#if allStaged || someStaged}<Icon
 														name={allStaged ? 'check' : 'minus'}
-														size={7}
-														class="text-white dark:text-base-1000"
+														class="size-1.75 text-white dark:text-base-1000"
 													/>{/if}</span
 											>
 											<span
@@ -985,7 +1159,7 @@
 												}}
 												>{$i18n.t('{{COUNT}} selected', { COUNT: pickedFiles.length })}<Icon
 													name="xmark"
-													size={10}
+													class="size-2.5"
 												/></button
 											>
 										{/if}
@@ -993,7 +1167,7 @@
 											<button
 												class="flex items-center justify-center w-5 h-5 rounded shrink-0 text-base-400 hover:text-base-600 dark:hover:text-base-300"
 												aria-label={$i18n.t('More options')}
-												><Icon name="three-dots" size={12} /></button
+												><Icon name="three-dots" class="size-3" /></button
 											>
 											<div slot="content">
 												<DropdownMenu className="w-48">
@@ -1030,9 +1204,7 @@
 										>
 											<button
 												data-no-pick
-												class="flex items-center justify-center w-3 h-3 me-1 rounded border shrink-0 border-base-300 dark:border-base-600 {checked
-													? 'bg-base-800 dark:bg-base-0'
-													: 'hover:border-base-500 dark:hover:border-base-400'}"
+												class="group/check flex items-center justify-center w-7 h-7 -ms-2 -me-1 shrink-0"
 												disabled={busy}
 												class:opacity-60={staging}
 												role="checkbox"
@@ -1042,11 +1214,16 @@
 												on:click={() =>
 													act(file.staged ? 'unstage' : 'stage', { paths: paths([file]) })}
 											>
-												{#if checked}<Icon
-														name={checked === 'mixed' ? 'minus' : 'check'}
-														size={7}
-														class="text-white dark:text-base-1000"
-													/>{/if}
+												<span
+													class="flex items-center justify-center w-3 h-3 rounded border border-base-300 dark:border-base-600 {checked
+														? 'bg-base-800 dark:bg-base-0'
+														: 'group-hover/check:border-base-500 dark:group-hover/check:border-base-400'}"
+												>
+													{#if checked}<Icon
+															name={checked === 'mixed' ? 'minus' : 'check'}
+															class="size-1.75 text-white dark:text-base-1000"
+														/>{/if}
+												</span>
 											</button>
 											<div class="flex min-w-0 flex-1 items-center gap-0.5 h-full">
 												{#if file.path.includes('/')}<button
@@ -1056,10 +1233,11 @@
 														>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</button
 													>{/if}
 												<button
-													class="min-w-0 truncate text-[0.6875rem] text-base-800 dark:text-base-200 hover:underline"
-													aria-label={`${$i18n.t('Open file')} ${file.path}`}
+													class="min-w-0 truncate text-[0.6875rem] text-base-800 dark:text-base-200 @min-[560px]:hover:underline"
+													aria-label={`${$i18n.t(splitWidth > 0 && splitWidth < 560 ? 'View changes' : 'Open file')} ${file.path}`}
 													on:click={() => {
-														if (status?.root)
+														if (splitWidth > 0 && splitWidth < 560) selectFile(file, file.staged);
+														else if (status?.root)
 															onOpenFile(`${status.root.replace(/\/$/, '')}/${file.path}`);
 													}}>{file.path.split('/').pop()}</button
 												>
@@ -1086,7 +1264,7 @@
 													data-no-pick
 													class="flex items-center justify-center w-5 h-5 rounded shrink-0 text-base-400 hover:text-base-600 dark:hover:text-base-300"
 													aria-label={`${$i18n.t('File actions')} ${file.path}`}
-													><Icon name="three-dots" size={12} /></button
+													><Icon name="three-dots" class="size-3" /></button
 												>
 												<div slot="content">
 													<DropdownMenu className="w-44">
@@ -1123,10 +1301,9 @@
 								</div>
 								<form
 									class="border-t border-base-100/50 dark:border-base-0/2 px-2 pb-1.5 shrink-0"
-									on:submit|preventDefault={() =>
-										act('commit', {
-											message: [summary.trim(), description.trim()].filter(Boolean).join('\n\n')
-										})}
+									on:submit|preventDefault={() => {
+										if (canCommit) void act('commit', { message: commitMessage });
+									}}
 								>
 									<div class="rounded-lg overflow-hidden">
 										<input
@@ -1143,22 +1320,44 @@
 											bind:value={description}
 										></textarea>
 									</div>
-									<button
-										class="w-full h-6 mt-1 rounded-lg text-[0.6875rem] font-normal transition-colors duration-75 {staged.length &&
-										summary.trim()
-											? 'bg-base-900 dark:bg-base-0 text-base-0 dark:text-base-1000 hover:bg-base-800 dark:hover:bg-base-0/90'
-											: 'bg-base-100 dark:bg-base-0/6 text-base-400 dark:text-base-600 cursor-default'}"
-										disabled={busy || !staged.length || !summary.trim()}
-									>
-										{staged.length
-											? $i18n.t(
-													staged.length === 1
-														? 'Commit {{count}} file to {{branch}}'
-														: 'Commit {{count}} files to {{branch}}',
-													{ count: staged.length, branch: status.branch }
-												)
-											: $i18n.t('Commit to {{branch}}', { branch: status.branch })}
-									</button>
+									<div class="flex items-center gap-1 mt-1">
+										<button
+											type="submit"
+											class="min-w-0 flex-1 h-6 px-2 truncate rounded-lg text-[0.6875rem] font-normal transition-colors duration-75 {canCommit
+												? 'bg-base-900 dark:bg-base-0 text-base-0 dark:text-base-1000 hover:bg-base-800 dark:hover:bg-base-0/90'
+												: 'bg-base-100 dark:bg-base-0/6 text-base-400 dark:text-base-600 cursor-default'}"
+											disabled={busy || !canCommit}
+										>
+											{commitCount
+												? $i18n.t(
+														commitCount === 1
+															? 'Commit {{count}} file to {{branch}}'
+															: 'Commit {{count}} files to {{branch}}',
+														{ count: commitCount, branch: status.branch }
+													)
+												: $i18n.t('Commit to {{branch}}', { branch: status.branch })}
+										</button>
+										{#if canPushAfterCommit}
+											{@const pushLabel = $i18n.t(
+												pushAction === 'publish' ? 'Commit & Publish' : 'Commit & Push'
+											)}
+											<Tooltip content={pushLabel}>
+												<button
+													type="button"
+													class="flex shrink-0 items-center gap-1 h-6 px-2 rounded-lg text-[0.6875rem] font-normal transition-colors duration-75 {canCommit
+														? 'bg-base-900 dark:bg-base-0 text-base-0 dark:text-base-1000 hover:bg-base-800 dark:hover:bg-base-0/90'
+														: 'bg-base-100 dark:bg-base-0/6 text-base-400 dark:text-base-600 cursor-default'}"
+													aria-label={pushLabel}
+													disabled={busy || !canCommit}
+													on:click={() =>
+														act('commit', { message: commitMessage, push: pushAction })}
+												>
+													<Icon name="upload" class="size-2.5" />
+													<span>{$i18n.t(pushAction === 'publish' ? 'Publish' : 'Push')}</span>
+												</button>
+											</Tooltip>
+										{/if}
+									</div>
 								</form>
 							{:else}
 								<div class="min-h-0 flex-1 overflow-y-auto scrollbar-hidden">
@@ -1188,22 +1387,27 @@
 												</button></Tooltip
 											><Dropdown side="top" align="end" closeOnSelect
 												><button
-													class="flex items-center justify-center w-5 h-5 me-1 rounded shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 text-base-400 hover:text-base-600 dark:hover:text-base-300"
+													class="flex items-center justify-center w-5 h-5 me-1 rounded shrink-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus:opacity-100 text-base-400 hover:text-base-600 dark:hover:text-base-300"
 													aria-label={`${$i18n.t('Commit actions')} ${commit.short_hash}`}
-													><Icon name="three-dots" size={12} /></button
+													><Icon name="three-dots" class="size-3" /></button
 												>
 												<div slot="content">
 													<DropdownMenu className="w-44"
 														>{#if index === 0}<button
 																disabled={busy}
 																on:click={() => (showUncommit = true)}
-																><Icon name="undo" size={13} />{$i18n.t('Undo last commit')}</button
+																><Icon name="undo" class="size-3.25" />{$i18n.t(
+																	'Undo last commit'
+																)}</button
 															>{/if}<button
 															on:click={async () => {
 																if (!(await copyToClipboard(commit.hash))) {
 																	error = $i18n.t('Could not copy commit hash');
 																}
-															}}><Icon name="copy" size={13} />{$i18n.t('Copy commit hash')}</button
+															}}
+															><Icon name="copy" class="size-3.25" />{$i18n.t(
+																'Copy commit hash'
+															)}</button
 														></DropdownMenu
 													>
 												</div></Dropdown
@@ -1229,13 +1433,19 @@
 								: 'hidden'}"
 						>
 							{#if selected || selectedCommit}
+								{@const selectedFile = selected
+									? (status.files.find((file) => file.path === selected?.path) ?? null)
+									: null}
+								{@const selectedChecked = selectedFile
+									? (stageStates.get(selectedFile.path) ?? false)
+									: false}
 								<div
-									class="flex items-center gap-2 px-2 h-6 shrink-0 border-b border-base-100/50 dark:border-base-0/2 text-[0.625rem] font-mono text-base-400 dark:text-base-600"
+									class="flex items-center gap-2 px-2 h-7 shrink-0 border-b border-base-100/50 dark:border-base-0/2 text-[0.625rem] font-mono text-base-400 dark:text-base-600"
 								>
 									<button
-										class="@min-[560px]:hidden"
+										class="-ms-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:text-base-700 dark:hover:text-base-300 @min-[560px]:hidden"
 										aria-label={$i18n.t('Back to changes')}
-										on:click={resetSelection}><Icon name="chevron-left" size={12} /></button
+										on:click={resetSelection}><Icon name="chevron-left" class="size-3.5" /></button
 									><span class="min-w-0 flex-1 truncate"
 										>{selected?.path ??
 											`${selectedCommit?.short_hash} · ${selectedCommit?.message}`}</span
@@ -1245,6 +1455,28 @@
 											><span class="text-base-500 dark:text-base-400">-{diffStats.deletions}</span
 											></span
 										>{/if}
+									{#if selectedFile}
+										<button
+											class="flex shrink-0 items-center gap-1 h-7 px-1.5 rounded-md font-sans text-[0.625rem] text-base-500 dark:text-base-400 hover:bg-base-100/50 hover:text-base-800 dark:hover:bg-base-0/5 dark:hover:text-base-200 transition-colors duration-75 @min-[560px]:hidden"
+											disabled={busy}
+											aria-pressed={!!selectedChecked}
+											on:click={() =>
+												act(selectedFile.staged ? 'unstage' : 'stage', {
+													paths: paths([selectedFile])
+												})}
+											><Icon name={selectedChecked ? 'minus' : 'plus'} class="size-2.75" />{$i18n.t(
+												selectedChecked ? 'Unstage' : 'Stage'
+											)}</button
+										>
+										<button
+											class="-me-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-base-400 hover:text-base-700 dark:hover:text-base-300 transition-colors duration-75 @min-[560px]:hidden"
+											aria-label={`${$i18n.t('Open file')} ${selectedFile.path}`}
+											on:click={() => {
+												if (status?.root)
+													onOpenFile(`${status.root.replace(/\/$/, '')}/${selectedFile.path}`);
+											}}><Icon name="arrow-up-right" class="size-3.25" /></button
+										>
+									{/if}
 								</div>
 								<div class="min-h-0 flex-1 overflow-auto scrollbar-hidden text-[0.6875rem]">
 									{#if loadingDiff}<p
@@ -1280,14 +1512,14 @@
 	<div
 		class="flex h-7 shrink-0 items-center gap-1.5 border-t border-base-100/50 dark:border-base-0/2 px-3 text-[0.6875rem] text-base-500 dark:text-base-400"
 	>
-		<Icon name="git-branch" size={12} />
+		<Icon name="git-branch" class="size-3" />
 		<Tooltip content={detectionError} className="min-w-0 flex-1"
 			><span>{$i18n.t('Git unavailable')}</span></Tooltip
 		>
 		<button
 			class="flex h-6 w-6 items-center justify-center rounded-md hover:bg-base-100/30 dark:hover:bg-base-800/20"
 			aria-label={$i18n.t('Retry Git detection')}
-			on:click={() => refresh(true)}><Icon name="refresh" size={12} /></button
+			on:click={() => refresh(true)}><Icon name="refresh" class="size-3" /></button
 		>
 	</div>
 {:else if standalone && status}
@@ -1343,6 +1575,19 @@
 	message={$i18n.t('Undo the last commit and keep its changes staged?')}
 	on:confirm={() => act('uncommit')}
 />
+
+{#if showGitAccounts && target}
+	<MachineSettingsModal
+		tab="git"
+		{target}
+		host={gitHost?.host ?? ''}
+		onClose={() => {
+			showGitAccounts = false;
+			error = '';
+			void loadGitHost(true);
+		}}
+	/>
+{/if}
 
 <style>
 	@media (prefers-reduced-motion: no-preference) {

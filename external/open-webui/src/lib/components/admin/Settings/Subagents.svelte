@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import AdminSettingField from './AdminSettingField.svelte';
 	import AdminSettingRow from './AdminSettingRow.svelte';
 	import AdminSettingSaveButton from './AdminSettingSaveButton.svelte';
@@ -69,7 +70,7 @@
 
 	onMount(async () => {
 		try {
-			const config = await getSubagentsConfig(localStorage.token);
+			const config = await getSubagentsConfig(getAccessToken());
 			enabled = config?.ENABLE_SUBAGENTS ?? false;
 			maxConcurrent = config?.SUBAGENTS_MAX_CONCURRENT ?? null;
 			maxAsync = config?.SUBAGENTS_MAX_ASYNC ?? null;
@@ -90,7 +91,7 @@
 	const save = async () => {
 		saving = true;
 		try {
-			await setSubagentsConfig(localStorage.token, {
+			await setSubagentsConfig(getAccessToken(), {
 				ENABLE_SUBAGENTS: enabled,
 				SUBAGENTS_MAX_CONCURRENT: maxConcurrent ?? null,
 				SUBAGENTS_MAX_ASYNC: maxAsync ?? null,
@@ -119,7 +120,7 @@
 				<AdminSettingRow
 					label={$i18n.t('settings.admin.subagents.enableSubAgents.label')}
 					description={$i18n.t(
-						'Allow the AI to delegate tasks to sub-agents. Each sub-agent creates a real chat with full tool access. Uses additional LLM calls.'
+						'Allow the AI to delegate tasks to subagents. Each subagent creates a real chat with full tool access. Uses additional LLM calls.'
 					)}
 					let:labelId
 				>
@@ -240,7 +241,7 @@
 						<Textarea
 							id="subagents-system-prompt"
 							className={textareaClass}
-							placeholder={$i18n.t('You are a sub-agent...')}
+							placeholder={$i18n.t('You are a subagent...')}
 							bind:value={systemPrompt}
 							minSize={100}
 						/>

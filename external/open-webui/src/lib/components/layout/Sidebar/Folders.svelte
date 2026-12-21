@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, createEventDispatcher, tick } from 'svelte';
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	const dispatch = createEventDispatcher();
@@ -121,7 +122,7 @@
 							? folder.owner_name
 							: t('Yours')
 						: key
-							? (machineList ?? []).find((m) => m.id === key)?.name || key
+							? (machineList ?? []).find((m) => m.id === key)?.name || t('Machine')
 							: t('No machine');
 				groups.set(key, { key, label, ids: [] });
 			}
@@ -154,7 +155,7 @@
 	};
 
 	const moveFolder = async (id: string, parentId: string | null) => {
-		const res = await updateFolderParentIdById(localStorage.token, id, parentId).catch((error) => {
+		const res = await updateFolderParentIdById(getAccessToken(), id, parentId).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -208,7 +209,8 @@
 		});
 	};
 
-	const addToSection = async (id: string, sectionId: string) => {
+	/** Without a section, the folder goes back among the others. */
+	const setSection = async (id: string, sectionId?: string) => {
 		if (!folders[id]) return;
 		// A folder of yours inside another one moves to the top level; shared ones never move
 		if (!folders[id].shared && folders[id].parent_id !== null) {
@@ -259,6 +261,7 @@
 		{onItemMove}
 		{onReorder}
 		{canReorder}
+		onSection={groupBy === 'none' ? setSection : null}
 		{onFolderUnreadCounts}
 		on:import={(e) => {
 			dispatch('import', e.detail);
@@ -310,6 +313,7 @@
 			sortHandle={false}
 			editing={section.id === renamingSectionId}
 			onRename={(name) => renameSection(section.id, name)}
+			on:renameEnd={() => (renamingSectionId = null)}
 			onHeadingDragStart={(e) => {
 				e.dataTransfer?.setData('text/plain', JSON.stringify({ type: 'section', id: section.id }));
 				e.dataTransfer?.setData('application/x-open-webui-drag', '');
@@ -320,7 +324,7 @@
 				sectionDrop = null;
 			}}
 			on:drop={(e) => {
-				if (e.detail.type === 'folder') addToSection(e.detail.id, section.id);
+				if (e.detail.type === 'folder') setSection(e.detail.id, section.id);
 			}}
 		>
 			<svelte:fragment slot="action">

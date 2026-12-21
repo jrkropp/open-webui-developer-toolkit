@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
+	import { mobile } from '$lib/stores';
 	import { joinTeamById, type Team } from '$lib/apis/teams';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -30,7 +32,7 @@
 
 	const join = async (team: Team) => {
 		joining = team.id;
-		const res = await joinTeamById(localStorage.token, team.id).catch((error) => {
+		const res = await joinTeamById(getAccessToken(), team.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -51,7 +53,7 @@
 		if (!state) return;
 		query = '';
 		await tick();
-		searchInput?.focus();
+		if (!$mobile) searchInput?.focus();
 	}}
 >
 	<button
@@ -69,6 +71,15 @@
 			{#if teams.length > 0}
 				<div class="mx-2 flex h-7 items-center gap-2">
 					<Search className="size-3.5 shrink-0 text-base-300 dark:text-base-600" />
+					<div class="sr-only" aria-live="polite" aria-atomic="true">
+						{#if query}
+							{shown.length === 0
+								? $i18n.t('No results found')
+								: shown.length === 1
+									? $i18n.t('1 item')
+									: $i18n.t('{{count}} items', { count: shown.length })}
+						{/if}
+					</div>
 					<input
 						bind:this={searchInput}
 						class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-hidden placeholder:text-base-300 dark:placeholder:text-base-600"

@@ -4,11 +4,9 @@ import sys
 import time
 from typing import Any, Optional
 
-from aiocache import cached
 from fastapi import HTTPException, Request, status
 from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL, GLOBAL_LOG_LEVEL, REDIS_KEY_PREFIX
 from open_webui.functions import generate_function_chat_completion
-from open_webui.models.models import Models
 from open_webui.models.users import UserModel
 from open_webui.routers.ollama import (
     generate_chat_completion as generate_ollama_chat_completion,
@@ -24,6 +22,7 @@ from open_webui.socket.main import (
     get_event_call,
     get_event_emitter,
 )
+from open_webui.utils.access_control import get_model_info
 from open_webui.utils.audit import log_model_usage
 from open_webui.utils.chat_id import get_temporary_chat_session_id
 from open_webui.utils.filter import (
@@ -146,7 +145,7 @@ async def dispatch_chat_completion(
         except Exception as e:
             raise e
 
-    # Router model: target already resolved by process_chat_payload.
+    # Router model: target already resolved before chat payload processing.
     # Inject selected_model_id and strategy into the response for the frontend.
     metadata = form_data.get('metadata', {})
     selected_model_id = metadata.pop('selected_model_id', None)
@@ -157,7 +156,7 @@ async def dispatch_chat_completion(
         request.state.metadata.pop('selected_model_id', None)
         request.state.metadata.pop('strategy', None)
 
-    # Fallback for paths that skip process_chat_payload (title, tags, follow-ups),
+    # Fallback for paths that skip chat routing (title, tags, follow-ups),
     # so background tasks for sensitive chats are routed too.
     if not selected_model_id and model.get('owned_by') == 'router':
         # Tasks route on the text they are about, not on their own instructions.
@@ -219,7 +218,7 @@ async def dispatch_chat_completion(
     if model.get('owned_by') == 'ollama':
         # Apply before Ollama conversion so tool follow-ups keep the model system prompt
         if not bypass_system_prompt:
-            model_info = await Models.get_model_by_id(form_data['model'])
+            model_info = await get_model_info(request, form_data['model'])
             if model_info:
                 system = model_info.params.model_dump().get('system')
                 form_data = await apply_system_prompt_to_body(system, form_data, metadata, user)

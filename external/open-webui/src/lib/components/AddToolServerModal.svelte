@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { v4 as uuidv4 } from 'uuid';
 
 	import fileSaver from 'file-saver';
@@ -69,6 +70,7 @@
 	// The connector's image, shown in connector lists and the chat tool picker.
 	let profileImageUrl = '';
 	let profileImageInput: HTMLInputElement;
+	let profileImageButton: HTMLButtonElement;
 	const profileImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 	// Stored as a link to the uploaded file, like model profile images.
 	$: profileImageSrc = profileImageUrl
@@ -182,7 +184,7 @@
 				: {})
 		};
 
-		const res = await registerOAuthClient(localStorage.token, formData, 'mcp').catch((err) => {
+		const res = await registerOAuthClient(getAccessToken(), formData, 'mcp').catch((err) => {
 			// Some servers advertise registration but only accept their partners (Dropbox, Figma).
 			if (auth_type === 'oauth_2.1') {
 				auth_type = 'oauth_2.1_static';
@@ -243,7 +245,7 @@
 			}
 		}
 
-		const res = await verifyToolServerConnection(localStorage.token, {
+		const res = await verifyToolServerConnection(getAccessToken(), {
 			url,
 			path,
 			type,
@@ -429,7 +431,7 @@
 		if (profileImageUrl.startsWith('data:')) {
 			const blob = await (await fetch(profileImageUrl)).blob();
 			const uploaded = await uploadFile(
-				localStorage.token,
+				getAccessToken(),
 				new File([blob], `profile.${blob.type.split('/')[1].split('+')[0]}`, { type: blob.type }),
 				null,
 				false,
@@ -584,7 +586,7 @@
 			</h1>
 
 			<div class="flex items-center gap-3">
-				<div class="flex gap-1.5 text-xs justify-end">
+				<div class="flex gap-1.5 text-xs justify-end whitespace-nowrap">
 					<button
 						class=" hover:underline"
 						type="button"
@@ -600,6 +602,7 @@
 					</button>
 				</div>
 				<AccessButton
+					className="max-sm:[&>span]:sr-only"
 					on:click={() => {
 						showAccessControlModal = true;
 					}}
@@ -670,6 +673,7 @@
 								/>
 								<Tooltip content={$i18n.t('Upload')}>
 									<button
+										bind:this={profileImageButton}
 										class="block size-7 overflow-hidden rounded-lg"
 										type="button"
 										aria-label={$i18n.t('Upload')}
@@ -683,7 +687,10 @@
 										class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
 										type="button"
 										aria-label={$i18n.t('Remove')}
-										on:click={() => (profileImageUrl = '')}
+										on:click={() => {
+											profileImageUrl = '';
+											profileImageButton.focus();
+										}}
 									>
 										<XMark className="size-2.5" strokeWidth="2.5" />
 									</button>

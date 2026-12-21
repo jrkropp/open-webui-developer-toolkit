@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import ProfileImage from '$lib/components/chat/Messages/ProfileImage.svelte';
 	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 	import { WEBUI_NAME, config, user as _user, showSidebar } from '$lib/stores';
@@ -68,7 +69,7 @@
 	const getUserList = async () => {
 		try {
 			const res = await getChannelMembersById(
-				localStorage.token,
+				getAccessToken(),
 				channel.id,
 				query,
 				orderBy,
@@ -153,6 +154,15 @@
 									clip-rule="evenodd"
 								/>
 							</svg>
+						</div>
+						<div class="sr-only" aria-live="polite" aria-atomic="true">
+							{#if query && total !== null}
+								{total === 0
+									? $i18n.t('No users were found.')
+									: total === 1
+										? $i18n.t('1 item')
+										: $i18n.t('{{count}} items', { count: total })}
+							{/if}
 						</div>
 						<input
 							class=" w-full text-sm pe-4 py-1 rounded-e-xl outline-hidden bg-transparent"
@@ -268,7 +278,7 @@
 						{/each}
 						{#each users as user, userIdx (user.id)}
 							<div class=" dark:border-base-850 text-xs flex items-center justify-between">
-								<div class="px-2 py-1.5 font-normal text-base-900 dark:text-base-0 flex-1">
+								<div class="px-2 py-1.5 font-normal text-base-900 dark:text-base-0 flex-1 min-w-0">
 									<div class="flex items-center gap-2">
 										<ProfilePreview {user} side="right" align="center" sideOffset={6}>
 											<img
@@ -277,15 +287,17 @@
 												alt="user"
 											/>
 										</ProfilePreview>
-										<Tooltip content={user.email} placement="top-start">
+										<Tooltip content={user.email} placement="top-start" className="flex min-w-0">
 											<div class="font-normal truncate">{user.name}</div>
 										</Tooltip>
 
-										{#if user?.is_active}
+										{#if user?.archived_at}
+											<Badge type="muted" content={$i18n.t('Archived')} />
+										{:else if user?.is_active}
 											<div>
 												<span class="relative flex size-1.5">
 													<span
-														class="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"
+														class="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-green-400 opacity-75"
 													></span>
 													<span class="relative inline-flex size-1.5 rounded-full bg-green-500"
 													></span>

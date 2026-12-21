@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { createEventDispatcher, getContext, onMount } from 'svelte';
-	import { voiceCall } from '$lib/stores';
+	import { settings, voiceCall } from '$lib/stores';
 	import type { RealtimeCall } from '$lib/utils/realtime';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import VoiceOrb from './VoiceOrb.svelte';
@@ -43,6 +44,7 @@
 			const target = event.target as HTMLElement;
 			if (
 				event.key.toLowerCase() === 'm' &&
+				$settings?.keyboardShortcuts !== false &&
 				!event.repeat &&
 				!event.metaKey &&
 				!event.ctrlKey &&
@@ -135,11 +137,7 @@
 		{#if bridge.error}
 			<div class="call-error">
 				<p role="alert">{bridge.error}</p>
-				<button
-					type="button"
-					class="text-action"
-					on:click={() => bridge.connect(localStorage.token)}
-				>
+				<button type="button" class="text-action" on:click={() => bridge.connect(getAccessToken())}>
 					{$i18n.t('Retry')}
 				</button>
 			</div>

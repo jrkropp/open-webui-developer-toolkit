@@ -1,3 +1,4 @@
+import { confirmedPost } from '$lib/apis/auths/reauth';
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { getUserPosition } from '$lib/utils';
 
@@ -8,7 +9,7 @@ export const getUserGroups = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -35,7 +36,7 @@ export const getUserDefaultPermissions = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -62,7 +63,7 @@ export const updateUserDefaultPermissions = async (token: string, permissions: o
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...permissions
@@ -92,7 +93,7 @@ export const getUserDefaultPermissionsDefaults = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -119,7 +120,7 @@ export const updateUserRole = async (token: string, id: string, role: string) =>
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			id: id,
@@ -151,7 +152,9 @@ export const getUsers = async (
 	role?: string,
 	groupId?: string,
 	page = 1,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	// Active users, archived ones (true), or both (null).
+	archived: boolean | null = false
 ) => {
 	let error = null;
 	let res = null;
@@ -159,6 +162,10 @@ export const getUsers = async (
 	const searchParams = new URLSearchParams();
 
 	searchParams.set('page', `${page}`);
+
+	if (archived !== null) {
+		searchParams.set('archived', `${archived}`);
+	}
 
 	if (role) {
 		searchParams.set('role', role);
@@ -185,7 +192,7 @@ export const getUsers = async (
 		signal,
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -238,7 +245,7 @@ export const searchUsers = async (
 		signal,
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -267,7 +274,7 @@ export const getAllUsers = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -293,7 +300,7 @@ export const getUserSettings = async (token: string, raw = false) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -320,7 +327,7 @@ export const updateUserSettings = async (token: string, settings: object) => {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...settings
@@ -350,7 +357,7 @@ export const getUserInfoById = async (token: string, userId: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -377,7 +384,7 @@ export const updateUserBanner = async (token: string, image: File | null) => {
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/profile/banner`, {
 		method: image ? 'POST' : 'DELETE',
-		headers: { Authorization: `Bearer ${token}` },
+		headers: { ...(token && { Authorization: `Bearer ${token}` }) },
 		...(image ? { body: data } : {})
 	});
 	const body = await res.json();
@@ -392,7 +399,7 @@ export const updateUserStatus = async (token: string, formData: object) => {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...formData
@@ -421,7 +428,7 @@ export const getUserInfo = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -449,7 +456,7 @@ export const updateUserInfo = async (token: string, info: object, signal?: Abort
 		signal,
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			...info
@@ -478,7 +485,7 @@ export const getUserVariables = async (token: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -505,7 +512,7 @@ export const updateUserVariables = async (token: string, variables: Record<strin
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			variables
@@ -553,7 +560,7 @@ export const getUserActiveStatusById = async (token: string, userId: string) => 
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -580,9 +587,40 @@ export const deleteUserById = async (token: string, userId: string) => {
 		method: 'DELETE',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+// Archiving signs the user out and keeps them out, frees their seat and keeps all their data.
+export const archiveUserById = async (token: string, userId: string, archive = true) => {
+	let error = null;
+
+	const res = await fetch(
+		`${WEBUI_API_BASE_URL}/users/${userId}/${archive ? 'archive' : 'restore'}`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				...(token && { Authorization: `Bearer ${token}` })
+			}
+		}
+	)
 		.then(async (res) => {
 			if (!res.ok) throw await res.json();
 			return res.json();
@@ -615,7 +653,7 @@ export const updateUserById = async (token: string, userId: string, user: UserUp
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			profile_image_url: user.profile_image_url,
@@ -649,7 +687,7 @@ export const getUserGroupsById = async (token: string, userId: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -676,7 +714,7 @@ export const getUserPreview = async (token: string, userId: string) => {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -762,7 +800,7 @@ export const getUserUsage = async (
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -782,21 +820,32 @@ export const getUserUsage = async (
 	return res;
 };
 
+/** The last year, one entry per day. */
+export type UserDailyUsage = { heatmap: UserUsageHeatmapEntry[]; current_streak: number };
+
+export const getUserDailyUsage = async (token: string): Promise<UserDailyUsage> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/usage/daily`, {
+		headers: {
+			Accept: 'application/json',
+			...(token && { Authorization: `Bearer ${token}` })
+		}
+	});
+	if (!res.ok) throw await res.json();
+	return res.json();
+};
+
 export const revokeUserSessions = async (token: string, userId: string) => {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/sessions/revoke`, {
 		method: 'POST',
-		headers: { Authorization: `Bearer ${token}` }
+		headers: { ...(token && { Authorization: `Bearer ${token}` }) }
 	});
 	const result = await response.json();
 	if (!response.ok) throw new Error(result.detail || 'Failed to revoke sessions');
 	return result;
 };
 
-export const rotateUserAPIKeyById = async (token: string, userId: string): Promise<string> => {
-	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/api_key/rotate`, {
-		method: 'POST',
-		headers: { Authorization: `Bearer ${token}` }
-	});
+export const rotateUserAPIKeyById = async (userId: string): Promise<string> => {
+	const response = await confirmedPost(`/users/${userId}/api_key/rotate`, 'key');
 	const result = await response.json();
 	if (!response.ok) throw new Error(result.detail || 'Failed to rotate API key');
 	return result.api_key;
@@ -805,7 +854,7 @@ export const rotateUserAPIKeyById = async (token: string, userId: string): Promi
 export const deleteUserAPIKeyById = async (token: string, userId: string) => {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/api_key`, {
 		method: 'DELETE',
-		headers: { Authorization: `Bearer ${token}` }
+		headers: { ...(token && { Authorization: `Bearer ${token}` }) }
 	});
 	const result = await response.json();
 	if (!response.ok) throw new Error(result.detail || 'Failed to delete API key');

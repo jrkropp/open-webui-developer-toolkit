@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { getContext, onDestroy, onMount } from 'svelte';
+	import { getAccessToken } from '$lib/stores/session';
+	import { getContext, onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { socket, user } from '$lib/stores';
+	import { settings, socket, user } from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
+	import { focusIfLost } from '$lib/utils/listFocus';
 	import { getPageContext } from '$lib/utils/page';
 	import type { AppLayoutContext } from '$lib/types';
 	import {
@@ -154,6 +156,7 @@
 
 	let filterShow = false;
 	let filterDropdown: Dropdown;
+	let filterButton: HTMLButtonElement;
 	let filterQuery = '';
 
 	let tasks: Task[] = [];
@@ -197,15 +200,15 @@
 		loading = true;
 		page = more ? page + 1 : 1;
 		if (!more) {
-			getTaskTags(localStorage.token, folder?.id ?? null)
+			getTaskTags(getAccessToken(), folder?.id ?? null)
 				.then((tags) => (tagOptions = tags))
 				.catch(() => {});
 			if (folder)
-				getTaskAssignees(localStorage.token, folder.id)
+				getTaskAssignees(getAccessToken(), folder.id)
 					.then((people) => (assigneeOptions = people))
 					.catch(() => {});
 		}
-		const result = await getTasks(localStorage.token, {
+		const result = await getTasks(getAccessToken(), {
 			folder_id: folder?.id,
 			assigned_to_me: mine === 'assigned',
 			created_by_me: mine === 'created',
@@ -239,12 +242,9 @@
 		for (const task of result.tasks)
 			if (task.folder) knownFolders.set(task.folder_id, task.folder.name);
 		knownFolders = knownFolders;
-		if (!folder) {
-			const people = new Map(assigneeOptions.map((person) => [person.id, person]));
-			for (const task of result.tasks)
-				if (task.assignee) people.set(task.assignee.id, task.assignee);
-			assigneeOptions = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
-		}
+		const people = new Map(assigneeOptions.map((person) => [person.id, person]));
+		for (const task of result.tasks) if (task.assignee) people.set(task.assignee.id, task.assignee);
+		assigneeOptions = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
 	};
 
 	// Reload when the scope changes; filters, ordering and search reload through `apply`.
@@ -293,7 +293,7 @@
 
 	const update = async (task: Task, changes: TaskChanges, preview: Partial<Task> = {}) => {
 		replace({ ...task, ...changes, ...preview });
-		const next = await updateTaskById(localStorage.token, task.id, changes).catch((error) => {
+		const next = await updateTaskById(getAccessToken(), task.id, changes).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -442,13 +442,15 @@
 			checked: assigneeFilter.includes('none'),
 			dot: 'border border-dashed border-base-400 dark:border-base-500'
 		},
-		...assigneeOptions.map((person) => ({
-			facet: 'assignee' as Facet,
-			value: person.id,
-			label: person.name,
-			checked: assigneeFilter.includes(person.id),
-			avatar: `${WEBUI_API_BASE_URL}/users/${person.id}/profile/image`
-		})),
+		...[...assigneeOptions]
+			.sort((a, b) => a.name.localeCompare(b.name))
+			.map((person) => ({
+				facet: 'assignee' as Facet,
+				value: person.id,
+				label: person.archived_at ? `${person.name} (${$i18n.t('Archived')})` : person.name,
+				checked: assigneeFilter.includes(person.id),
+				avatar: `${WEBUI_API_BASE_URL}/users/${person.id}/profile/image`
+			})),
 		...[...knownFolders]
 			.sort(([, a], [, b]) => a.localeCompare(b))
 			.map(([id, name]) => ({
@@ -464,7 +466,7 @@
 			checked: updatedRange === value
 		}))
 	];
-	const facetOptions = (id: Facet, search = '') =>
+	$: facetOptions = (id: Facet, search = '') =>
 		filterOptions.filter(
 			(option) =>
 				option.facet === id && option.label.toLowerCase().includes(search.trim().toLowerCase())
@@ -526,6 +528,7 @@
 		else if (id === 'folder') folderFilter = [];
 		else selectUpdated(updatedRange);
 		apply();
+		tick().then(() => focusIfLost(filterButton));
 	}
 
 	function clear() {
@@ -538,6 +541,7 @@
 		updatedRange = '';
 		updatedAtGte = undefined;
 		apply();
+		tick().then(() => focusIfLost(filterButton));
 	}
 
 	function openFilter() {
@@ -548,6 +552,7 @@
 	// c writes a task, / searches and f filters while the list is on screen, unless you're typing or a dialog is open.
 	let root: HTMLElement;
 	const keys = (event: KeyboardEvent) => {
+		if ($settings?.keyboardShortcuts === false) return;
 		if (
 			event.defaultPrevented ||
 			event.metaKey ||
@@ -630,11 +635,11 @@
 	{:else if id === 'tags'}
 		<TagIcon className="size-3.5" strokeWidth="1.5" />
 	{:else if id === 'assignee'}
-		<Icon name="user" size={14} />
+		<Icon name="user" class="size-3.5" />
 	{:else if id === 'folder'}
-		<Icon name="folder" size={14} />
+		<Icon name="folder" class="size-3.5" />
 	{:else}
-		<Icon name="clock" size={14} />
+		<Icon name="clock" class="size-3.5" />
 	{/if}
 {/snippet}
 
@@ -711,10 +716,19 @@
 <div bind:this={root} class="flex h-full min-h-0 flex-col">
 	<!-- Search across the row, with filters and display beside it, as on the Chats tab. -->
 	<div class="flex h-8 shrink-0 items-center gap-1 px-3 pb-1">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if (query || filterCount) && loaded && !loading && !(tasks.length && hasMore)}
+				{tasks.length === 0
+					? $i18n.t('No tasks found')
+					: tasks.length === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', { count: tasks.length })}
+			{/if}
+		</div>
 		<label
 			class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 		>
-			<Icon name="search" size={14} class="shrink-0" />
+			<Icon name="search" class="size-3.5 shrink-0" />
 			<input
 				class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
 				bind:this={searchInput}
@@ -759,6 +773,7 @@
 				onOpenChange={() => (filterQuery = '')}
 			>
 				<button
+					bind:this={filterButton}
 					type="button"
 					class="{iconButton} {filterCount ? 'text-base-800 dark:text-base-100' : ''}"
 					aria-label={$i18n.t('Filter')}
@@ -793,9 +808,10 @@
 								<ChevronRight className="size-3.5 shrink-0 text-base-400 rtl:rotate-180" />
 							</button>
 
-							{#if searchable && facetOptions(item.id).length > 8}
+							<!-- People are always searchable, as Owner is in Notes and the workspace lists. -->
+							{#if item.id === 'assignee' || (searchable && facetOptions(item.id).length > 8)}
 								<div class="flex h-[1.6875rem] items-center gap-2 px-2">
-									<Icon name="search" size={12} class="shrink-0 text-base-400 dark:text-base-500" />
+									<Icon name="search" class="size-3 shrink-0 text-base-400 dark:text-base-500" />
 									<input
 										class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
 										aria-label={item.id === 'assignee'
@@ -847,7 +863,13 @@
 					{/each}
 					{#if filterCount}
 						<hr class="border-base-50/30 dark:border-base-800/30" />
-						<button type="button" on:click={clear}>
+						<button
+							type="button"
+							on:click={() => {
+								filterDropdown?.close();
+								clear();
+							}}
+						>
 							<XMark className="size-3.5" />{$i18n.t('Clear filters')}
 						</button>
 					{/if}
@@ -875,7 +897,7 @@
 							aria-checked={view === value}
 							on:click={() => setView(value)}
 						>
-							<Icon name={icon} size={14} />
+							<Icon name={icon} class="size-3.5" />
 							<span class="flex-1 text-start">{label}</span>
 							{#if view === value}<Check className="size-3! shrink-0" />{/if}
 						</button>

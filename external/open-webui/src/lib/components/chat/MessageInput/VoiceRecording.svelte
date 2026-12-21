@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { tick, getContext, onMount, onDestroy } from 'svelte';
-	import { config, settings } from '$lib/stores';
+	import { config, mobile, settings } from '$lib/stores';
 	import { blobToFile, calculateSHA256, extractCurlyBraceWords } from '$lib/utils';
 
 	import { transcribeAudio } from '$lib/apis/audio';
@@ -195,7 +196,7 @@
 			}
 
 			const res = await transcribeAudio(
-				localStorage.token,
+				getAccessToken(),
 				file,
 				$settings?.audio?.stt?.language
 			).catch((error) => {
@@ -348,7 +349,9 @@
 						}
 
 						await tick();
-						document.getElementById('chat-input')?.focus({ preventScroll: true });
+						if (!$mobile) {
+							document.getElementById('chat-input')?.focus({ preventScroll: true });
+						}
 
 						// Restart the inactivity timeout
 						timeoutId = setTimeout(() => {
@@ -456,9 +459,18 @@
 		}
 	};
 
+	// The audio only exists in memory until the recording is stopped, so leaving the page loses it.
+	const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+		if (recording) {
+			event.preventDefault();
+			event.returnValue = '';
+		}
+	};
+
 	onMount(() => {
 		window.addEventListener('keydown', handleKeyDown);
 		document.addEventListener('visibilitychange', handleVisibilityChange);
+		window.addEventListener('beforeunload', handleBeforeUnload);
 
 		// listen to width changes
 		resizeObserver = new ResizeObserver(() => {
@@ -478,6 +490,7 @@
 	onDestroy(() => {
 		window.removeEventListener('keydown', handleKeyDown);
 		document.removeEventListener('visibilitychange', handleVisibilityChange);
+		window.removeEventListener('beforeunload', handleBeforeUnload);
 		stopRecording();
 		releaseWakeLock();
 		closeAudioContext();

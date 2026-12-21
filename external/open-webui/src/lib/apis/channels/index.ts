@@ -20,7 +20,7 @@ export const createNewChannel = async (token: string = '', channel: ChannelForm)
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...channel })
 	})
@@ -52,7 +52,7 @@ export const getChannels = async (token: string = '') => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -83,7 +83,7 @@ export const getChannelById = async (token: string = '', channel_id: string) => 
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -114,7 +114,7 @@ export const getDMChannelByUserId = async (token: string = '', user_id: string) 
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -144,7 +144,8 @@ export const getChannelMembersById = async (
 	orderBy?: string,
 	direction?: string,
 	page = 1,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	archived: boolean | null = null
 ) => {
 	let error = null;
 	let res = null;
@@ -152,6 +153,10 @@ export const getChannelMembersById = async (
 	const searchParams = new URLSearchParams();
 
 	searchParams.set('page', `${page}`);
+
+	if (archived !== null) {
+		searchParams.set('archived', `${archived}`);
+	}
 
 	if (query) {
 		searchParams.set('query', query);
@@ -172,7 +177,7 @@ export const getChannelMembersById = async (
 			signal,
 			headers: {
 				'Content-Type': 'application/json',
-				Authorization: `Bearer ${token}`
+				...(token && { Authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -206,7 +211,7 @@ export const updateChannelMemberActiveStatusById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ is_active })
 	})
@@ -240,7 +245,7 @@ export const updateChannelMemberMuteStatusById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ is_channel_muted })
 	});
@@ -265,7 +270,7 @@ export const addMembersById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...formData })
 	})
@@ -306,7 +311,7 @@ export const removeMembersById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...formData })
 	})
@@ -342,7 +347,7 @@ export const updateChannelById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...channel, access_grants: undefined })
 	})
@@ -374,7 +379,7 @@ export const deleteChannelById = async (token: string = '', channel_id: string) 
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -412,7 +417,7 @@ export const getChannelMessages = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -450,7 +455,7 @@ export const getChannelPinnedMessages = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -491,7 +496,7 @@ export const getChannelThreadMessages = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -529,7 +534,7 @@ export const getMessageData = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -570,7 +575,7 @@ export const sendMessage = async (token: string = '', channel_id: string, messag
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...message })
 	})
@@ -609,7 +614,7 @@ export const pinMessage = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			},
 			body: JSON.stringify({ is_pinned })
 		}
@@ -649,7 +654,7 @@ export const updateMessage = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			},
 			body: JSON.stringify({ ...message })
 		}
@@ -689,7 +694,7 @@ export const addReaction = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			},
 			body: JSON.stringify({ name })
 		}
@@ -729,7 +734,7 @@ export const removeReaction = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			},
 			body: JSON.stringify({ name })
 		}
@@ -764,7 +769,7 @@ export const deleteMessage = async (token: string = '', channel_id: string, mess
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -803,7 +808,7 @@ export const getChannelWebhooks = async (token: string = '', channel_id: string)
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -838,7 +843,7 @@ export const createChannelWebhook = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ ...formData })
 	})
@@ -877,7 +882,7 @@ export const updateChannelWebhook = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			},
 			body: JSON.stringify({ ...formData })
 		}
@@ -916,7 +921,7 @@ export const deleteChannelWebhook = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -951,7 +956,7 @@ export const getChannelAppsById = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	})
 		.then(async (res) => {
@@ -988,7 +993,7 @@ export const inviteAppToChannel = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ app_id })
 	})
@@ -1023,7 +1028,7 @@ export const removeAppFromChannel = async (
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
+				...(token && { authorization: `Bearer ${token}` })
 			}
 		}
 	)
@@ -1052,7 +1057,7 @@ export const updateChannelAccessGrants = async (token: string, id: string, acces
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({ access_grants: accessGrants })
 	})

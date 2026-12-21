@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onMount } from 'svelte';
 	const i18n = getContext<any>('i18n');
 
 	import { verifyImageConnection } from '$lib/apis/images';
 
+	import { settings } from '$lib/stores';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
 	import Minus from '$lib/components/icons/Minus.svelte';
@@ -219,11 +221,9 @@
 
 		if (!validate()) return;
 
-		const res = await verifyImageConnection(localStorage.token, buildConnection()).catch(
-			(error) => {
-				toast.error(`${error}`);
-			}
-		);
+		const res = await verifyImageConnection(getAccessToken(), buildConnection()).catch((error) => {
+			toast.error(`${error}`);
+		});
 
 		if (show && Array.isArray(res)) {
 			// LiteLLM labels its image models; suggest only those when it does.
@@ -359,7 +359,10 @@
 									on:change={() => {
 										availableModelIds = [];
 									}}
-									class="text-xs text-base-700 dark:text-base-300 bg-transparent pe-5 outline-hidden"
+									class="text-xs text-base-700 dark:text-base-300 bg-transparent pe-5 outline-hidden {($settings?.highContrastMode ??
+									false)
+										? 'min-h-6'
+										: ''}"
 								>
 									<option value="openai">{$i18n.t('OpenAI compatible')}</option>
 									<option value="gemini">{$i18n.t('Gemini')}</option>
@@ -388,9 +391,10 @@
 											aria-pressed={supportedCapabilities[option.value] &&
 												capabilities[option.value]}
 											disabled={!supportedCapabilities[option.value]}
-											class="transition disabled:cursor-not-allowed {supportedCapabilities[
-												option.value
-											] && capabilities[option.value]
+											class="transition disabled:cursor-not-allowed {($settings?.highContrastMode ??
+											false)
+												? 'min-h-6'
+												: ''} {supportedCapabilities[option.value] && capabilities[option.value]
 												? 'text-base-700 dark:text-base-300'
 												: 'text-base-400 dark:text-base-600'}"
 											on:click={() => {
@@ -637,6 +641,9 @@
 								<button
 									type="button"
 									aria-label={$i18n.t('Add')}
+									class={($settings?.highContrastMode ?? false)
+										? 'flex size-6 items-center justify-center'
+										: ''}
 									on:click={() => {
 										addModelHandler();
 									}}

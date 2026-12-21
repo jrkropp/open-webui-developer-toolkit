@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { config, socket } from '$lib/stores';
 	import { getBackendConfig } from '$lib/apis';
 	import { toast } from 'svelte-sonner';
@@ -38,6 +39,7 @@
 	import AdminSettingRow from './AdminSettingRow.svelte';
 	import AdminSettingSection from './AdminSettingSection.svelte';
 	import AdminSettingSaveButton from './AdminSettingSaveButton.svelte';
+	import VectorCollectionsModal from './Documents/VectorCollectionsModal.svelte';
 	import { getChangedKeys } from '$lib/utils';
 
 	const i18n: any = getContext('i18n');
@@ -48,6 +50,7 @@
 	let showResetConfirm = false;
 	let showResetUploadDirConfirm = false;
 	let showReindexConfirm = false;
+	let showVectorCollections = false;
 	// The running reindex, as its last progress event reported it.
 	let reindex: { stage: string | null; done: number; total: number; failed: number } | null = null;
 	let showEmbeddingAdvanced = false;
@@ -297,7 +300,7 @@
 			};
 		}
 
-		const res = await updateEmbeddingConfig(localStorage.token, payload).catch(async (error) => {
+		const res = await updateEmbeddingConfig(getAccessToken(), payload).catch(async (error) => {
 			toast.error(`${error}`);
 			await setEmbeddingConfig();
 			return null;
@@ -420,7 +423,7 @@
 		}
 
 		try {
-			const res = await updateRAGConfig(localStorage.token, {
+			const res = await updateRAGConfig(getAccessToken(), {
 				...RAGConfig,
 				// Convert null (from cleared number inputs) to empty string so the backend
 				// can distinguish "clear this field" from "don't change this field"
@@ -478,7 +481,7 @@
 	};
 
 	const setEmbeddingConfig = async () => {
-		const embeddingConfig = await getEmbeddingConfig(localStorage.token);
+		const embeddingConfig = await getEmbeddingConfig(getAccessToken());
 
 		if (embeddingConfig) {
 			RAG_EMBEDDING_ENGINE = embeddingConfig.RAG_EMBEDDING_ENGINE;
@@ -504,7 +507,7 @@
 	onMount(async () => {
 		await setEmbeddingConfig();
 
-		const config = await getRAGConfig(localStorage.token);
+		const config = await getRAGConfig(getAccessToken());
 		config.ALLOWED_FILE_EXTENSIONS = (config?.ALLOWED_FILE_EXTENSIONS ?? []).join(', ');
 
 		config.DOCLING_PARAMS =
@@ -564,7 +567,7 @@
 					.join(' · ');
 
 	onMount(() => {
-		getReindexStatus(localStorage.token)
+		getReindexStatus(getAccessToken())
 			.then((res) => {
 				if (res?.running) reindex ??= { stage: null, done: 0, total: 0, failed: 0 };
 			})
@@ -609,7 +612,7 @@
 <ResetUploadDirConfirmDialog
 	bind:show={showResetUploadDirConfirm}
 	on:confirm={async () => {
-		const res = await deleteAllFiles(localStorage.token).catch((error) => {
+		const res = await deleteAllFiles(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -623,7 +626,7 @@
 <ResetVectorDBConfirmDialog
 	bind:show={showResetConfirm}
 	on:confirm={async () => {
-		const res = await resetVectorDB(localStorage.token).catch((error) => {
+		const res = await resetVectorDB(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -634,6 +637,8 @@
 	}}
 />
 
+<VectorCollectionsModal bind:show={showVectorCollections} />
+
 <ReindexEmbeddingDataConfirmDialog
 	bind:show={showReindexConfirm}
 	title={$i18n.t('Reindex Embedding Data')}
@@ -641,7 +646,7 @@
 		'Rebuild memory, knowledge search, and file vectors with the current embedding model. It runs in the background; search may return partial results until it finishes.'
 	)}
 	on:confirm={async () => {
-		const res = await startReindex(localStorage.token).catch((error) => {
+		const res = await startReindex(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -895,7 +900,7 @@
 						</Tooltip>
 						<button
 							type="button"
-							class="mt-1 text-[0.6875rem] text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
+							class="header-variables-toggle mt-1 text-[0.6875rem] text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
 							on:click={() =>
 								(showExternalDocumentLoaderHeadersHint = !showExternalDocumentLoaderHeadersHint)}
 						>
@@ -1514,7 +1519,7 @@
 							id={`${labelId}-control`}
 							bind:value={RAG_EMBEDDING_BATCH_SIZE}
 							type="number"
-							class="w-14 bg-transparent text-center text-xs outline-none"
+							class="{inputClass} w-28!"
 							min="-2"
 							max="16000"
 							step="1"
@@ -1540,7 +1545,7 @@
 								id={`${labelId}-control`}
 								bind:value={RAG_EMBEDDING_CONCURRENT_REQUESTS}
 								type="number"
-								class="w-14 bg-transparent text-center text-xs outline-none"
+								class="{inputClass} w-28!"
 								min="0"
 								step="1"
 							/>
@@ -1738,7 +1743,7 @@
 								id={`${labelId}-control`}
 								bind:value={RAGConfig.RAG_RERANKING_BATCH_SIZE}
 								type="number"
-								class="w-14 bg-transparent text-center text-xs outline-none"
+								class="{inputClass} w-28!"
 								min="1"
 								max="16000"
 								step="1"
@@ -1878,6 +1883,22 @@
 						</div>
 					{/if}
 				</AdminSettingField>
+				<AdminSettingRow
+					let:labelId
+					label={$i18n.t('settings.admin.documents.vectorDatabase.label')}
+					description={$i18n.t('settings.admin.documents.vectorDatabase.description')}
+				>
+					<button
+						id={`${labelId}-control`}
+						class={actionButtonClass}
+						type="button"
+						on:click={() => {
+							showVectorCollections = true;
+						}}
+					>
+						{$i18n.t('View')}
+					</button>
+				</AdminSettingRow>
 			</AdminSettingSection>
 
 			<AdminSettingSection title={$i18n.t('settings.admin.documents.sections.files.title')}>
@@ -2084,7 +2105,7 @@
 								return;
 							}
 
-							const res = await stopReindex(localStorage.token).catch((error) => {
+							const res = await stopReindex(getAccessToken()).catch((error) => {
 								toast.error(`${error}`);
 								return null;
 							});
@@ -2106,3 +2127,9 @@
 		</div>
 	{/if}
 </form>
+
+<style>
+	:global(:where(html.high-contrast)) .header-variables-toggle {
+		min-height: 1.5rem;
+	}
+</style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { onDestroy, onMount, tick, getContext } from 'svelte';
 
 	import { isRasterImageContentType } from '$lib/utils';
@@ -6,7 +7,8 @@
 	import { searchFiles } from '$lib/apis/files';
 
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
-	import DocumentPage from '$lib/components/icons/DocumentPage.svelte';
+	import Icon from '$lib/components/chat/FileNav/Icon.svelte';
+	import { fileIconName } from '$lib/components/chat/FileNav/fileIcon';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Loader from '$lib/components/common/Loader.svelte';
 	import SearchInput from './SearchInput.svelte';
@@ -23,6 +25,7 @@
 	let page = 0;
 	let limit = 50;
 	let itemsLoading = false;
+	let resultsMessage = '';
 	let allItemsLoaded = false;
 	let initialized = false;
 	let searchedQuery = '';
@@ -62,7 +65,7 @@
 		itemsLoading = true;
 		const value = query.trim();
 		const filename = value ? (/[?*]/.test(value) ? value : `*${value}*`) : '*';
-		let res = await searchFiles(localStorage.token, filename, page * limit, limit).catch(() => []);
+		let res = await searchFiles(getAccessToken(), filename, page * limit, limit).catch(() => []);
 		if (activeRequestId !== requestId) return res;
 
 		if ((res ?? []).length < limit) {
@@ -82,6 +85,7 @@
 		];
 
 		itemsLoading = false;
+		resultsMessage = query.trim() && items.length === 0 ? $i18n.t('No files found') : '';
 		return res;
 	};
 
@@ -99,6 +103,7 @@
 
 {#if loaded}
 	<div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{resultsMessage}</div>
 		<SearchInput bind:value={query} placeholder={$i18n.t('Search Files')} />
 
 		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
@@ -134,7 +139,7 @@
 								class="text-base-1000 dark:text-base-100 flex items-center gap-1.5 overflow-hidden"
 							>
 								<Tooltip content={$i18n.t('File')} placement="top">
-									<DocumentPage className="size-3.5 shrink-0" />
+									<Icon name={fileIconName(item?.name)} class="size-3.5" />
 								</Tooltip>
 
 								<Tooltip content={item?.name} placement="top-start">

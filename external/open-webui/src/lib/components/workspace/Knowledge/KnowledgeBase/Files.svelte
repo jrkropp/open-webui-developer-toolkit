@@ -1,16 +1,19 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount, onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		searchKnowledgeFilesById,
 		getPendingKnowledgeFiles,
+		getFailedKnowledgeFiles,
 		createKnowledgeDirectory,
 		updateKnowledgeDirectory,
 		deleteKnowledgeDirectory,
 		moveFileInKnowledge,
 		removeFileFromKnowledgeById
 	} from '$lib/apis/knowledge';
-	import { renameFileById, getFileBlobById } from '$lib/apis/files';
+	import { deleteFileById, renameFileById, getFileBlobById } from '$lib/apis/files';
+	import { withListFocus } from '$lib/utils/listFocus';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import EntryRow from './EntryRow.svelte';
@@ -56,6 +59,7 @@
 	let results: Listing = empty();
 	let expanded = new Set<string>();
 	let pending: KnowledgeFile[] = [];
+	let failed: KnowledgeFile[] = [];
 	let timer: ReturnType<typeof setTimeout>;
 	let mounted = false;
 	let generation = 0;
@@ -64,10 +68,19 @@
 	let creating: { parent: string | null; name: string } | null = null;
 	let createInput: HTMLInputElement;
 	let creatingBusy = false;
-	let deletion: { file?: KnowledgeFile; directory?: KnowledgeDirectory } | null = null;
+	let deletion: {
+		file?: KnowledgeFile;
+		failed?: KnowledgeFile;
+		directory?: KnowledgeDirectory;
+	} | null = null;
 	let showDelete = false;
 	let deleteContents = true;
+	let listElement: HTMLDivElement;
 	const key = (id: string | null) => id ?? 'root';
+	const directoryOf = (file: KnowledgeFile) =>
+		file.directory_id ?? file.meta?.data?.directory_id ?? null;
+	const sameUpload = (a: KnowledgeFile, b: KnowledgeFile) =>
+		fileName(a) === fileName(b) && directoryOf(a) === directoryOf(b);
 	const report = (error: unknown) =>
 		toast.error(error instanceof Error ? error.message : String(error));
 	const load = async (id: string | null, more = false, search = false, pages = 1) => {
@@ -83,7 +96,7 @@
 			const page = more ? previous.page + 1 : 1;
 			const fetchPage = (page: number) =>
 				searchKnowledgeFilesById(
-					localStorage.token,
+					getAccessToken(),
 					knowledge.id,
 					search ? query : '',
 					viewOption,
@@ -131,11 +144,18 @@
 		await Promise.all([...targets].map((id) => load(id, false, false, cache[key(id)]?.page || 1)));
 		if (query) await load(null, false, true, results.page || 1);
 	};
+	const loadFailed = async () => {
+		try {
+			failed = await getFailedKnowledgeFiles(getAccessToken(), knowledge.id);
+		} catch (error) {
+			console.warn('Unable to refresh failed files', error);
+		}
+	};
 	const poll = async () => {
 		clearTimeout(timer);
 		try {
 			const previous = pending;
-			const response = await getPendingKnowledgeFiles(localStorage.token, knowledge.id);
+			const response = await getPendingKnowledgeFiles(getAccessToken(), knowledge.id);
 			if (!mounted) return;
 			pending = response.map((file: KnowledgeFile) => ({
 				...file,
@@ -143,14 +163,18 @@
 				status: file.data?.status || 'processing'
 			}));
 			const completed = previous.filter((file) => !pending.some((item) => item.id === file.id));
-			if (completed.length) await reload(completed.map((file) => file.directory_id ?? null));
+			if (completed.length)
+				await Promise.all([
+					reload(completed.map((file) => file.directory_id ?? null)),
+					loadFailed()
+				]);
 		} catch (error) {
 			console.warn('Unable to refresh processing files', error);
 		}
 		if (mounted && pending.length) timer = setTimeout(poll, 5000);
 	};
 	export const refresh = async () => {
-		await reload();
+		await Promise.all([reload(), loadFailed()]);
 		await poll();
 	};
 	$: if (
@@ -202,7 +226,7 @@
 		creatingBusy = true;
 		const { parent, name } = creating;
 		try {
-			await createKnowledgeDirectory(localStorage.token, knowledge.id, name.trim(), parent);
+			await createKnowledgeDirectory(getAccessToken(), knowledge.id, name.trim(), parent);
 			toast.success($i18n.t('Directory created.'));
 			creating = null;
 			await reload([parent]);
@@ -216,7 +240,7 @@
 		try {
 			const name = fileName(file);
 			const blob = await getFileBlobById(
-				localStorage.token,
+				getAccessToken(),
 				file.id!,
 				file.has_original === false ? { filename: name } : { attachment: true }
 			);
@@ -233,7 +257,7 @@
 	};
 	const renameFile = async (file: KnowledgeFile, name: string) => {
 		try {
-			await renameFileById(localStorage.token, file.id!, name);
+			await renameFileById(getAccessToken(), file.id!, name);
 			toast.success($i18n.t('File renamed.'));
 			onChanged({ ...file, filename: name, name, meta: { ...file.meta, name } });
 			await reload([file.directory_id ?? null]);
@@ -244,7 +268,7 @@
 	};
 	const renameDirectory = async (directory: KnowledgeDirectory, name: string) => {
 		try {
-			await updateKnowledgeDirectory(localStorage.token, knowledge.id, directory.id, { name });
+			await updateKnowledgeDirectory(getAccessToken(), knowledge.id, directory.id, { name });
 			toast.success($i18n.t('Directory renamed.'));
 			await reload();
 		} catch (error) {
@@ -255,9 +279,9 @@
 	const move = async (kind: 'file' | 'directory', id: string, target: string | null) => {
 		if (!knowledge.write_access || (kind === 'directory' && id === target)) return;
 		try {
-			if (kind === 'file') await moveFileInKnowledge(localStorage.token, knowledge.id, id, target);
+			if (kind === 'file') await moveFileInKnowledge(getAccessToken(), knowledge.id, id, target);
 			else
-				await updateKnowledgeDirectory(localStorage.token, knowledge.id, id, { parent_id: target });
+				await updateKnowledgeDirectory(getAccessToken(), knowledge.id, id, { parent_id: target });
 			toast.success(kind === 'file' ? $i18n.t('File moved.') : $i18n.t('Directory moved.'));
 			if (target) expanded = new Set([...expanded, target]);
 			await reload();
@@ -266,15 +290,25 @@
 		}
 	};
 	const remove = async () => {
-		if (!deletion || !knowledge.write_access) return;
+		if (!deletion || !(knowledge.write_access || deletion.failed)) return;
 		try {
+			if (deletion.failed) {
+				// Every retried sync leaves another copy behind the one row.
+				for (const file of failed.filter((file) => sameUpload(file, deletion!.failed!)))
+					await deleteFileById(getAccessToken(), file.id!);
+				toast.success($i18n.t('File deleted successfully.'));
+				onChanged(undefined, [deletion.failed.id!]);
+				deletion = null;
+				await loadFailed();
+				return;
+			}
 			if (deletion.file) {
-				await removeFileFromKnowledgeById(localStorage.token, knowledge.id, deletion.file.id!);
+				await removeFileFromKnowledgeById(getAccessToken(), knowledge.id, deletion.file.id!);
 				toast.success($i18n.t('File removed successfully.'));
 				onChanged(undefined, [deletion.file.id!]);
 			} else if (deletion.directory) {
 				const res = await deleteKnowledgeDirectory(
-					localStorage.token,
+					getAccessToken(),
 					knowledge.id,
 					deletion.directory.id,
 					!deleteContents
@@ -320,6 +354,7 @@
 	onMount(() => {
 		mounted = true;
 		poll();
+		loadFailed();
 	});
 	onDestroy(() => {
 		mounted = false;
@@ -332,9 +367,20 @@
 	bind:show={showDelete}
 	title={deletion?.directory
 		? $i18n.t('Delete directory?')
-		: $i18n.t('Remove file from knowledge?')}
-	message={deletion?.directory ? $i18n.t('Are you sure you want to delete this directory?') : ''}
-	on:confirm={remove}
+		: deletion?.failed
+			? $i18n.t('Delete file?')
+			: $i18n.t('Remove file from knowledge?')}
+	message={deletion?.directory
+		? $i18n.t('Are you sure you want to delete this directory?')
+		: deletion?.failed
+			? $i18n.t('This action cannot be undone. Do you wish to continue?')
+			: ''}
+	on:confirm={() =>
+		withListFocus(
+			listElement,
+			deletion?.file?.id ?? deletion?.directory?.id ?? deletion?.failed?.id ?? '',
+			remove
+		)}
 >
 	{#if deletion?.directory}<label class="flex items-center gap-2 text-xs"
 			><input type="checkbox" bind:checked={deleteContents} />{$i18n.t(
@@ -344,6 +390,7 @@
 </ConfirmDialog>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+	bind:this={listElement}
 	class="min-h-0 flex-1 overflow-auto p-1.5"
 	on:keydown={(event) => {
 		if (
@@ -370,6 +417,15 @@
 		entries[Math.max(0, Math.min(entries.length - 1, next))]?.focus();
 	}}
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{#if query && !results.loading}
+			{results.total === 0
+				? $i18n.t('No results found')
+				: results.total === 1
+					? $i18n.t('1 item')
+					: $i18n.t('{{count}} items', { count: results.total })}
+		{/if}
+	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="mb-1 px-2 py-1 text-xs text-base-400"
@@ -439,6 +495,17 @@
 				{depth}
 				active={selectedFileId === file.id}
 				onOpen={() => onSelect(file)}
+			/>
+		{/each}
+		{#each failed.filter((file, index) => directoryOf(file) === id && ![...transfers, ...pending].some( (item) => sameUpload(item, file) ) && failed.findIndex( (item) => sameUpload(item, file) ) === index) as file (file.id)}
+			<EntryRow
+				item={file}
+				{depth}
+				active={selectedFileId === file.id}
+				failedUpload
+				onOpen={() => onSelect(file)}
+				onDelete={() => askDelete({ failed: file })}
+				onDownload={() => download(file)}
 			/>
 		{/each}
 	{/if}

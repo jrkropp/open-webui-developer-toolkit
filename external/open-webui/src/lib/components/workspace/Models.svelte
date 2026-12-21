@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import type { WorkspaceContext } from '$lib/types';
 	import { getPageContext } from '$lib/utils/page';
@@ -41,6 +42,7 @@
 		deleteModelById,
 		getModelById,
 		getModelItems as getWorkspaceModels,
+		getModelOwners,
 		getModelTags,
 		toggleModelById,
 		updateModelById
@@ -62,7 +64,11 @@
 	import ModelMenu from './Models/ModelMenu.svelte';
 	import ModelDeleteConfirmDialog from '../common/ConfirmDialog.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
-	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
+	import FilterMenu, {
+		workspaceSections,
+		type WorkspaceFilters
+	} from '$lib/components/workspace/common/FilterMenu.svelte';
+	import FilterChips from '$lib/components/workspace/common/FilterChips.svelte';
 	import SplitCreateButton from '$lib/components/common/SplitCreateButton.svelte';
 	import ProfilePreview from '$lib/components/channel/Messages/Message/ProfilePreview.svelte';
 	import ProfileImage from '$lib/components/chat/Messages/ProfileImage.svelte';
@@ -95,11 +101,22 @@
 	let updatingModels: Record<string, boolean> = {};
 
 	let tags = [];
-	let selectedTag = '';
+	let owners: { id: string; name: string }[] = [];
 
 	let query = '';
-	let viewOption = '';
-	$: hasFilters = Boolean(query || viewOption || selectedTag);
+	let filters: WorkspaceFilters = { viewOption: '', permission: '', owners: [], tags: [] };
+	let filterMenu: FilterMenu;
+	$: filterSections = workspaceSections($i18n, $user?.id, filters, owners, tags, (change) => {
+		filters = { ...filters, ...change };
+		page = 1;
+	});
+	$: hasFilters = Boolean(
+		query ||
+		filters.viewOption ||
+		filters.permission ||
+		filters.owners.length ||
+		filters.tags.length
+	);
 
 	let sortKey = 'updated_at';
 	let sortDirection = 'desc';
@@ -141,8 +158,7 @@
 	$: if (
 		loaded &&
 		page !== undefined &&
-		selectedTag !== undefined &&
-		viewOption !== undefined &&
+		filters !== undefined &&
 		sortKey !== undefined &&
 		sortDirection !== undefined
 	) {
@@ -180,7 +196,7 @@
 		updatingModels = { ...updatingModels, [model.id]: true };
 
 		try {
-			const updatedModel = await toggleModelById(localStorage.token, model.id);
+			const updatedModel = await toggleModelById(getAccessToken(), model.id);
 			model.is_active = updatedModel.is_active;
 			models = models;
 		} catch (error: any) {
@@ -193,7 +209,7 @@
 		}
 
 		try {
-			_models.set(await getModels(localStorage.token));
+			_models.set(await getModels(getAccessToken()));
 		} catch (error: any) {
 			toast.error(`${error?.detail ?? error}`);
 		}
@@ -209,14 +225,16 @@
 
 		try {
 			const res = await getWorkspaceModels(
-				localStorage.token,
+				getAccessToken(),
 				query,
-				viewOption,
-				selectedTag,
+				filters.viewOption,
+				filters.tags,
 				sortKey,
 				sortDirection,
 				page,
-				signal
+				signal,
+				filters.owners,
+				filters.permission
 			).catch((error) => {
 				if (!signal.aborted) toast.error(`${error}`);
 				return null;
@@ -229,12 +247,18 @@
 				total = res.total;
 				workspaceCounts.update((counts) => ({ ...counts, models: total }));
 
-				// get tags
-				const fetchedTags = await getModelTags(localStorage.token).catch((error) => {
-					if (!signal.aborted) toast.error(`${error}`);
-					return [];
-				});
-				if (!signal.aborted) tags = fetchedTags;
+				// get tags and owners
+				const [fetchedTags, fetchedOwners] = await Promise.all([
+					getModelTags(getAccessToken()).catch((error) => {
+						if (!signal.aborted) toast.error(`${error}`);
+						return [];
+					}),
+					getModelOwners(getAccessToken()).catch(() => owners)
+				]);
+				if (!signal.aborted) {
+					tags = fetchedTags;
+					owners = fetchedOwners;
+				}
 			}
 		} catch (err) {
 			console.error(err);
@@ -242,7 +266,7 @@
 	};
 
 	const deleteModelHandler = async (model) => {
-		const res = await deleteModelById(localStorage.token, model.id).catch((e) => {
+		const res = await deleteModelById(getAccessToken(), model.id).catch((e) => {
 			toast.error(`${e}`);
 			return null;
 		});
@@ -254,11 +278,11 @@
 			await getModelList();
 		}
 
-		await _models.set(await getModels(localStorage.token));
+		await _models.set(await getModels(getAccessToken()));
 	};
 
 	const getFullModel = async (model: any) =>
-		(await getModelById(localStorage.token, model.id).catch(() => null)) ?? model;
+		(await getModelById(getAccessToken(), model.id).catch(() => null)) ?? model;
 
 	const cloneModelHandler = async (model) => {
 		model = await getFullModel(model);
@@ -301,7 +325,7 @@
 			}
 		};
 
-		const res = await updateModelById(localStorage.token, updatedModel.id, updatedModel);
+		const res = await updateModelById(getAccessToken(), updatedModel.id, updatedModel);
 
 		if (res) {
 			models = models.map((model) => (model.id === updatedModel.id ? updatedModel : model));
@@ -316,7 +340,7 @@
 			await getModelList();
 		}
 
-		await _models.set(await getModels(localStorage.token));
+		await _models.set(await getModels(getAccessToken()));
 	};
 
 	const copyLinkHandler = async (model) => {
@@ -333,7 +357,7 @@
 	const downloadModels = async (models = null) => {
 		try {
 			models = await exportModels(
-				localStorage.token,
+				getAccessToken(),
 				models ? models.map((model: { id: string }) => model.id) : undefined
 			);
 		} catch (error: any) {
@@ -348,7 +372,7 @@
 
 	const exportModelHandler = async (model) => {
 		try {
-			[model] = await exportModels(localStorage.token, [model.id]);
+			[model] = await exportModels(getAccessToken(), [model.id]);
 		} catch (error: any) {
 			toast.error(`${error?.detail ?? error}`);
 			return;
@@ -366,7 +390,7 @@
 				? $pinnedModels.filter((id) => id !== modelId)
 				: [...$pinnedModels, modelId]
 		});
-		await updateUserSettings(localStorage.token, { ui: { pinnedModels: $settings.pinnedModels } });
+		await updateUserSettings(getAccessToken(), { ui: { pinnedModels: $settings.pinnedModels } });
 	};
 
 	const fetchAllWorkspaceModels = async () => {
@@ -377,13 +401,16 @@
 
 		while (true) {
 			const res = await getWorkspaceModels(
-				localStorage.token,
+				getAccessToken(),
 				query,
-				viewOption,
-				selectedTag,
+				filters.viewOption,
+				filters.tags,
 				null,
 				null,
-				currentPage
+				currentPage,
+				undefined,
+				filters.owners,
+				filters.permission
 			);
 			if (!res || !res.items || res.items.length === 0) break;
 			allModels.push(...res.items);
@@ -403,7 +430,7 @@
 		(models ?? []).forEach((m) => (m.is_active = true));
 		models = models;
 		// Sync with server
-		await Promise.all(modelsToEnable.map((model) => toggleModelById(localStorage.token, model.id)));
+		await Promise.all(modelsToEnable.map((model) => toggleModelById(getAccessToken(), model.id)));
 		await getModelList();
 	};
 
@@ -415,9 +442,7 @@
 		(models ?? []).forEach((m) => (m.is_active = false));
 		models = models;
 		// Sync with server
-		await Promise.all(
-			modelsToDisable.map((model) => toggleModelById(localStorage.token, model.id))
-		);
+		await Promise.all(modelsToDisable.map((model) => toggleModelById(getAccessToken(), model.id)));
 		await getModelList();
 	};
 
@@ -434,7 +459,7 @@
 		await Promise.all(
 			modelsToShow.map((model) => {
 				model.meta = { ...model.meta, hidden: false };
-				return updateModelById(localStorage.token, model.id, model);
+				return updateModelById(getAccessToken(), model.id, model);
 			})
 		);
 		await getModelList();
@@ -454,7 +479,7 @@
 		await Promise.all(
 			modelsToHide.map((model) => {
 				model.meta = { ...model.meta, hidden: true };
-				return updateModelById(localStorage.token, model.id, model);
+				return updateModelById(getAccessToken(), model.id, model);
 			})
 		);
 		await getModelList();
@@ -462,7 +487,7 @@
 	};
 
 	onMount(async () => {
-		viewOption = localStorage.workspaceViewOption ?? '';
+		filters = { ...filters, viewOption: localStorage.workspaceViewOption ?? '' };
 		page = 1;
 
 		await tick();
@@ -549,7 +574,7 @@
 				}
 				try {
 					await importModels(
-						localStorage.token,
+						getAccessToken(),
 						savedModels.map((model) => model.info ?? model)
 					);
 				} catch (error: any) {
@@ -557,7 +582,7 @@
 					return;
 				}
 
-				await _models.set(await getModels(localStorage.token));
+				await _models.set(await getModels(getAccessToken()));
 
 				page = 1;
 				getModelList();
@@ -569,11 +594,20 @@
 
 	<div bind:this={listElement} class="space-y-0">
 		<div class="flex h-8 flex-1 items-center w-full gap-2 pb-1">
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if hasFilters && total !== null}
+					{total === 0
+						? $i18n.t('No models found')
+						: total === 1
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: total })}
+				{/if}
+			</div>
 			<!-- The same search as the Tasks and Chats lists. -->
 			<label
 				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 			>
-				<Icon name="search" size={14} class="shrink-0" />
+				<Icon name="search" class="size-3.5 shrink-0" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -610,36 +644,7 @@
 			</label>
 
 			<div class="flex shrink-0 items-center gap-1">
-				<FilterMenu
-					sections={[
-						{
-							label: $i18n.t('Owner'),
-							value: viewOption,
-							items: [
-								{ value: 'created', label: $i18n.t('Created by you') },
-								{ value: 'shared', label: $i18n.t('Shared with you') }
-							],
-							onChange: (value) => {
-								viewOption = value;
-								localStorage.workspaceViewOption = value;
-								page = 1;
-							}
-						},
-						...((tags ?? []).length > 0
-							? [
-									{
-										label: $i18n.t('Tags'),
-										value: selectedTag,
-										items: tags.map((tag) => ({ value: tag, label: tag })),
-										onChange: (value: string) => {
-											selectedTag = value;
-											page = 1;
-										}
-									}
-								]
-							: [])
-					]}
-				/>
+				<FilterMenu bind:this={filterMenu} sections={filterSections} />
 				<Dropdown align="end">
 					<button
 						type="button"
@@ -704,12 +709,18 @@
 			</div>
 		</div>
 
+		<FilterChips
+			sections={filterSections}
+			onOpen={() => filterMenu?.open()}
+			onClear={() => filterMenu?.focus()}
+		/>
+
 		{#if models !== null}
 			{#if (models ?? []).length !== 0}
 				<!-- Previous labels retained for i18n extraction: {$i18n.t('Sort by')} -->
 				<div class="@container" id="model-list">
 					<div
-						class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
+						class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 					>
 						<button
 							class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
@@ -749,7 +760,7 @@
 						{#each models as model (model.id)}
 							{@const localizedModelName = resolveLocalizedModelName(model, $i18n.language)}
 							<div
-								class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group text-start {model.write_access
+								class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group text-start {model.write_access
 									? 'cursor-pointer'
 									: ''} {model?.meta?.hidden ? 'opacity-50 dark:opacity-50' : ''}"
 								id="model-item-{model.id}"

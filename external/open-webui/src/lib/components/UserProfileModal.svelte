@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -29,7 +30,7 @@
 	const loadUser = async (id: string) => {
 		user = null;
 		failed = false;
-		const loadedUser = await getUserInfoById(localStorage.token, id).catch(() => null);
+		const loadedUser = await getUserInfoById(getAccessToken(), id).catch(() => null);
 		if (userId !== id) return;
 		user = loadedUser;
 		failed = !loadedUser;
@@ -41,12 +42,13 @@
 	$: canMessage =
 		!!user &&
 		!isSelf &&
+		!user.archived_at &&
 		$config?.features?.enable_channels &&
 		($sessionUser?.role === 'admin' || ($sessionUser?.permissions?.features?.channels ?? true));
 	$: groups = ((user?.groups ?? []) as { name: string }[]).map((group) => group.name).join(', ');
 	$: localTime = getLocalTime(user?.timezone, $i18n.language);
 	$: lastSeen =
-		!user?.is_active && user?.last_active_at
+		(user?.archived_at || !user?.is_active) && user?.last_active_at
 			? dayjs(user.last_active_at * 1000)
 					.locale(getDayjsLocale($i18n.language) ?? 'en')
 					.fromNow()
@@ -70,7 +72,7 @@
 	const close = () => (userId = null);
 
 	const sendMessage = async () => {
-		const channel = await getDMChannelByUserId(localStorage.token, user.id).catch((error) => {
+		const channel = await getDMChannelByUserId(getAccessToken(), user.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -78,8 +80,8 @@
 
 		const href = `/channels/${channel.id}`;
 		close();
-		showSettings.set(false);
-		if (appLayout?.openPageTab) appLayout.openPageTab({ href, label: '' });
+		// Navigating away closes settings; a tab would open behind it.
+		if (appLayout?.openPageTab && !$showSettings) appLayout.openPageTab({ href, label: '' });
 		else goto(href);
 	};
 
@@ -144,12 +146,16 @@
 						</div>
 						<div class="flex items-center gap-1.5 py-0.5 text-xs text-base-500">
 							<span
-								class="size-1.5 shrink-0 rounded-full {user.is_active
+								class="size-1.5 shrink-0 rounded-full {!user.archived_at && user.is_active
 									? 'bg-green-500'
 									: 'bg-base-400'}"
 								aria-hidden="true"
 							></span>
-							{user.is_active ? $i18n.t('Active') : $i18n.t('Away')}
+							{user.archived_at
+								? $i18n.t('Archived')
+								: user.is_active
+									? $i18n.t('Active')
+									: $i18n.t('Away')}
 						</div>
 					</div>
 

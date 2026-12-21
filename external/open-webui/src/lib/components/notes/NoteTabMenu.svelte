@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
+	import { settings } from '$lib/stores';
 	import type { NotePage } from '$lib/apis/notes';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
@@ -23,7 +24,9 @@
 
 <Dropdown align="start" closeOnSelect>
 	<button
-		class="{className} flex size-5 items-center justify-center rounded-lg text-base-500 hover:text-base-900 dark:hover:text-base-0 hover:bg-base-1000/5 dark:hover:bg-base-0/5"
+		class="{className} flex {($settings?.highContrastMode ?? false)
+			? 'size-6'
+			: 'size-5'} items-center justify-center rounded-lg text-base-500 hover:text-base-900 dark:hover:text-base-0 hover:bg-base-1000/5 dark:hover:bg-base-0/5"
 		disabled={busy}
 		aria-label={$i18n.t('Page menu')}><EllipsisHorizontal className="size-3.5" /></button
 	>
@@ -37,6 +40,7 @@
 					>{$i18n.t('Rename page')}</button
 				>
 				{#if page.id !== 'main'}
+					<hr class="border-base-100 dark:border-base-800" />
 					<button
 						class="w-full text-start px-3 py-1.5 disabled:opacity-40"
 						disabled={index === 0 || siblings[index - 1]?.id === 'main'}
@@ -51,11 +55,12 @@
 						>{$i18n.t('Move page…')}</button
 					>
 				{/if}
+				<hr class="border-base-100 dark:border-base-800" />
 			{/if}
-			<hr class="border-base-100 dark:border-base-800" />
 			<button class="w-full text-start px-3 py-1.5" on:click={() => onCopyLink(page.id)}
 				>{$i18n.t('Copy page link')}</button
 			>
+			<hr class="border-base-100 dark:border-base-800" />
 			{#each ['md', 'txt', 'pdf'] as format}
 				<button class="w-full text-start px-3 py-1.5" on:click={() => onDownload(page.id, format)}
 					>{$i18n.t('Download page')} (.{format})</button

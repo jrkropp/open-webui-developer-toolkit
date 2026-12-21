@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { createEventDispatcher, getContext, tick, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import dayjs from 'dayjs';
@@ -91,7 +92,7 @@
 		}
 		modelTimer = setTimeout(async () => {
 			try {
-				const available = await getAutomationModels(localStorage.token, machineId, cwd.trim());
+				const available = await getAutomationModels(getAccessToken(), machineId, cwd.trim());
 				if (request !== modelRequest) return;
 				agentModels = available;
 				if (model_id.startsWith('agent:') && !available.some((model) => model.id === model_id)) {
@@ -113,7 +114,7 @@
 	$: allowWebhook = !!$config?.features?.enable_automation_webhooks;
 
 	const submitHandler = async () => {
-		if (!name.trim() || !(action_type === 'code' ? code : prompt).trim() || !model_id.trim()) {
+		if (!(action_type === 'code' ? code : prompt).trim() || !model_id.trim()) {
 			toast.error($i18n.t('Name, prompt, and model are required'));
 			return;
 		}
@@ -167,7 +168,7 @@
 					: null
 			};
 
-			const created = await createAutomation(localStorage.token, form);
+			const created = await createAutomation(getAccessToken(), form);
 			toast.success($i18n.t('Automation created'));
 			show = false;
 			dispatch('save', { id: created?.id });
@@ -181,14 +182,14 @@
 	const init = async () => {
 		initialized = false;
 		await tick();
-		machines = await getMachines(localStorage.token);
+		machines = await getMachines(getAccessToken());
 		if (!foldersLoaded && ($folders ?? []).length === 0) {
-			const res = await getFolders(localStorage.token).catch(() => null);
+			const res = await getFolders(getAccessToken()).catch(() => null);
 			if (res) folders.set(res);
 			foldersLoaded = true;
 		}
 		if (!channelsLoaded && ($channels ?? []).length === 0) {
-			const res = await getChannels(localStorage.token).catch(() => null);
+			const res = await getChannels(getAccessToken()).catch(() => null);
 			if (res) channels.set(res);
 			channelsLoaded = true;
 		}
@@ -201,7 +202,9 @@
 			code = cloneFrom.data.action.type === 'code' ? cloneFrom.data.action.code : '';
 			action_type = cloneFrom.data.action.type;
 			model_id = cloneFrom.data.action.model_id;
-			folder_id = ($folders ?? []).some((folder) => folder.id === cloneFrom.folder_id)
+			folder_id = ($folders ?? []).some(
+				(folder) => folder.id === cloneFrom.folder_id && folder.write_access
+			)
 				? (cloneFrom.folder_id ?? '')
 				: '';
 			target_type = cloneFrom.data.action.target?.type === 'channel' ? 'channel' : 'chat';
@@ -263,11 +266,13 @@
 </script>
 
 <Modal ariaLabel={name || $i18n.t('Automation')} size="lg" bind:show>
-	<div class="px-4 pt-3 pb-3.5">
+	<form on:submit|preventDefault={submitHandler} class="px-4 pt-3 pb-3.5">
 		<div class="flex h-7 items-center gap-1">
 			<input
 				class="w-full min-w-0 text-sm font-normal bg-transparent outline-hidden"
 				bind:value={name}
+				required
+				pattern=".*\S.*"
 				aria-label={$i18n.t('Name')}
 				placeholder={$i18n.t('Automation name')}
 			/>
@@ -332,7 +337,7 @@
 						<Dropdown bind:show={showActionTypeMenu} align="start" sideOffset={4}>
 							<button
 								type="button"
-								aria-label={$i18n.t('Action')}
+								aria-label={`${$i18n.t('Action')}: ${action_type === 'code' ? $i18n.t('Code') : $i18n.t('Prompt')}`}
 								class="flex w-fit min-w-0 items-center text-start text-xs font-normal leading-6 text-base-700 dark:text-base-300"
 							>
 								{action_type === 'code' ? $i18n.t('Code') : $i18n.t('Prompt')}
@@ -342,6 +347,8 @@
 									{#each actionTypes as value (value)}
 										<button
 											type="button"
+											role="menuitemradio"
+											aria-checked={action_type === value}
 											class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
 											on:click={() => {
 												action_type = value;
@@ -381,6 +388,7 @@
 				<Textarea
 					className="mt-1 w-full resize-none overflow-hidden bg-transparent text-xs font-normal leading-relaxed text-base-700 outline-hidden placeholder:text-base-400 dark:text-base-300 dark:placeholder:text-base-500"
 					bind:value={prompt}
+					required
 					rows={1}
 					ariaLabel={$i18n.t('Instructions')}
 					placeholder={$i18n.t('Enter prompt here.')}
@@ -445,7 +453,7 @@
 
 				<div class={rowClass}>
 					<span class={labelClass}
-						><Icon name="terminal" size={12} class="shrink-0" />{$i18n.t('Machine')}</span
+						><Icon name="terminal" class="size-3 shrink-0" />{$i18n.t('Machine')}</span
 					>
 					<div class="min-w-0 flex-1">
 						<MachineDropdown
@@ -471,8 +479,7 @@
 			</button>
 			<button
 				class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0 disabled:cursor-not-allowed"
-				on:click={submitHandler}
-				type="button"
+				type="submit"
 				disabled={loading || modelsLoading || !initialized}
 			>
 				{$i18n.t('Create')}
@@ -481,5 +488,5 @@
 				{/if}
 			</button>
 		</div>
-	</div>
+	</form>
 </Modal>

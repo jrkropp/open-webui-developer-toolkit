@@ -2,6 +2,8 @@
 	import ModelSettingsLabel from './ModelSettingsLabel.svelte';
 	import { resolveLocalizedResource } from '$lib/utils/localizedContent';
 	import { createEventDispatcher, getContext, tick } from 'svelte';
+	import { get } from 'svelte/store';
+	import { mobile } from '$lib/stores';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
@@ -83,7 +85,9 @@
 		.map((item) => resolveLocalizedResource(item, $i18n.language))
 		.join(', ');
 	$: if (variant === 'dropdown' && show) {
-		tick().then(() => inputElement?.focus());
+		tick().then(() => {
+			if (!get(mobile)) inputElement?.focus();
+		});
 	}
 
 	const selectItem = (item: Item) => {
@@ -92,7 +96,7 @@
 		if (selectedIds === null) {
 			show = false;
 			value = '';
-		} else {
+		} else if (!$mobile) {
 			inputElement?.focus();
 		}
 	};
@@ -103,7 +107,7 @@
 			'enableall',
 			matchedItems.filter((item) => !item.is_global)
 		);
-		inputElement?.focus();
+		if (!$mobile) inputElement?.focus();
 	};
 </script>
 
@@ -149,6 +153,15 @@
 			<div
 				class="flex w-96 max-w-[calc(100vw-2rem)] flex-col rounded-xl border border-base-200 bg-base-0 p-1 text-base-900 shadow-lg dark:border-base-800 dark:bg-base-850 dark:text-base-100"
 			>
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if query}
+						{matchedItems.length === 0
+							? emptyLabel || placeholder
+							: matchedItems.length === 1
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: matchedItems.length })}
+					{/if}
+				</div>
 				<div class="flex items-center gap-2 px-2 py-1">
 					<Search className="size-3.5 text-base-500" />
 					<input
@@ -196,7 +209,8 @@
 								type="button"
 								class="flex min-h-7 w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-start text-xs hover:bg-base-50 dark:hover:bg-base-800 selected-command-option-button"
 								disabled={disabled || item.is_global}
-								aria-pressed={item.is_global || (selectedIds?.includes(item.id) ?? false)}
+								role="menuitemcheckbox"
+								aria-checked={item.is_global || (selectedIds?.includes(item.id) ?? false)}
 								on:click={() => {
 									selectItem(item);
 								}}

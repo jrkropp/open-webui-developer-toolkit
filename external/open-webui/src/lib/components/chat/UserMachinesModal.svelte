@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
@@ -28,8 +29,8 @@
 		type MachineTarget
 	} from '$lib/apis/machines';
 	import { machines, user } from '$lib/stores';
-	import MachineSystemInfoModal from './MachineSystemInfoModal.svelte';
-	import Activity from '$lib/components/icons/Activity.svelte';
+	import MachineSettingsModal from './MachineSettingsModal.svelte';
+	import SettingsAlt from '$lib/components/icons/SettingsAlt.svelte';
 	import Folder from '$lib/components/icons/Folder.svelte';
 	import Stop from '$lib/components/icons/Stop.svelte';
 	import Play from '$lib/components/icons/Play.svelte';
@@ -43,6 +44,19 @@
 	export let onCreate: (id: string) => Promise<void> = async () => {};
 
 	const i18n = getContext<any>('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('Each person gets their own instance.')
+	// $i18n.t('Each chat gets its own instance.')
+	// $i18n.t('Each model gets its own instance.')
+	// $i18n.t('All chats share one instance.')
+	// $i18n.t('Restart {{name}}?')
+	// $i18n.t('Running work stops and the instance starts again. Files are kept.')
+	// $i18n.t('Stop {{name}}?')
+	// $i18n.t('Running work stops. Files are kept, and the instance starts again when it is next used.')
+	// $i18n.t('The instance and its files are deleted.')
+	// $i18n.t('Restarting...')
+	// $i18n.t('Starting...')
+	// $i18n.t('Deleting...')
 	const path = (id: string) => `/${encodeURIComponent(id)}`;
 	const connectionOf = (id: string) => id.slice('template:'.length, id.lastIndexOf(':'));
 
@@ -173,7 +187,7 @@
 		}
 	}
 
-	const refreshServers = async () => machines.set(await getMachines(localStorage.token));
+	const refreshServers = async () => machines.set(await getMachines(getAccessToken()));
 
 	async function loadInstances() {
 		if (machineId) instances = await templatesApi(`${path(machineId)}/instances`);
@@ -273,11 +287,11 @@
 	let info: { target: MachineTarget; label: string } | null = null;
 	let files: { target: MachineTarget; label: string } | null = null;
 	// Listing instances takes write access to the machine's connection, which also opens any of them.
-	// Only running instances offer System info and files: Terminals won't start one for System info.
+	// Only running instances offer Settings and files: Terminals won't start one for System info.
 	function instanceTarget(instance: any) {
 		if (!machineId || instance.status !== 'running') return null;
 		const context = instance.context ?? {};
-		return resolveMachineTarget(machineId, $machines ?? [], localStorage.token ?? '', {
+		return resolveMachineTarget(machineId, $machines ?? [], getAccessToken() ?? '', {
 			userId: context.user_id ?? null,
 			chatId: context.chat_id ?? null,
 			modelId: context.model_id ?? null
@@ -701,7 +715,7 @@
 															type="button"
 															class={item}
 															on:click={() => (info = { target, label: title })}
-															><Activity className="size-3.5" />{$i18n.t('System info')}</button
+															><SettingsAlt className="size-3.5" />{$i18n.t('Settings')}</button
 														>
 														<button
 															type="button"
@@ -812,7 +826,7 @@
 
 {#if info}
 	{#key info}
-		<MachineSystemInfoModal target={info.target} label={info.label} onClose={() => (info = null)} />
+		<MachineSettingsModal target={info.target} label={info.label} onClose={() => (info = null)} />
 	{/key}
 {/if}
 

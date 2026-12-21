@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import UserSettingRow from '../UserSettingRow.svelte';
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -16,7 +17,7 @@
 
 	const updatePasswordHandler = async () => {
 		if (newPassword === newPasswordConfirm) {
-			const res = await updateUserPassword(localStorage.token, currentPassword, newPassword).catch(
+			const res = await updateUserPassword(getAccessToken(), currentPassword, newPassword).catch(
 				(error) => {
 					toast.error(`${error}`);
 					return null;
@@ -32,7 +33,6 @@
 					return null;
 				});
 
-				localStorage.removeItem('token');
 				location.href = getLogoutRedirectUrl(signOutRes?.redirect_url);
 			}
 
@@ -63,6 +63,7 @@
 			id={`${labelId}-control`}
 			class={actionButtonClass}
 			type="button"
+			aria-expanded={show}
 			on:click={() => {
 				show = !show;
 			}}>{show ? $i18n.t('Hide') : $i18n.t('Show')}</button

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import logging
 import time
@@ -50,10 +51,12 @@ from open_webui.utils.auth import (
     get_admin_user,
     get_password_hash,
     get_verified_user,
+    require_recent_auth,
     revoke_user_tokens,
     validate_password,
 )
 from open_webui.utils.chat_variables import ChatVariablesError, normalize_user_variables, validate_user_variables
+from open_webui.utils.misc import validate_email_format
 from open_webui.utils.validate import BACKGROUND_IMAGE_MAX_BYTES, validate_background_image
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +96,7 @@ async def get_users(
     page: int | None = 1,
     role: str | None = None,
     group_id: str | None = None,
+    archived: bool | None = None,
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -109,6 +113,9 @@ async def get_users(
     if group_id:
         # Includes members inherited from sub-groups, as the group page lists them.
         filter['group_ids'] = [group_id]
+    if archived is not None:
+        # Active or archived users only; without it, both.
+        filter['archived'] = archived
 
     result = await Users.get_users(
         filter=filter,
@@ -181,7 +188,7 @@ async def search_users(
     page = max(1, page)
     skip = (page - 1) * limit
 
-    filter = {}
+    filter = {'archived': False}
     if query:
         filter['query'] = query
 
@@ -249,6 +256,10 @@ class SharingPermissions(BaseModel):
     public_skills: bool = False
     notes: bool = False
     public_notes: bool = False
+    canvas: bool = False
+    public_canvas: bool = False
+    artifacts: bool = False
+    public_artifacts: bool = False
     folders: bool = False
     automations: bool = False
     public_chats: bool = False
@@ -292,6 +303,8 @@ class ChatPermissions(BaseModel):
 class FeaturesPermissions(BaseModel):
     api_keys: bool = False
     notes: bool = True
+    canvas: bool = True
+    artifacts: bool = True
     channels: bool = True
     encrypted_channels: bool = False
     teams: bool = False
@@ -306,6 +319,7 @@ class FeaturesPermissions(BaseModel):
     automations: bool = False
     calendar: bool = True
     webhooks: bool = False
+    tether: bool = True
 
 
 class SettingsPermissions(BaseModel):
@@ -437,8 +451,10 @@ def _calculate_streaks(heatmap: list[dict]) -> dict[str, int]:
         else:
             current_run = 0
 
+    # Today counts once something is sent; until then the streak is the one that ended yesterday.
+    days = heatmap if heatmap and heatmap[-1].get('messages', 0) > 0 else heatmap[:-1]
     current = 0
-    for day in reversed(heatmap):
+    for day in reversed(days):
         if day.get('messages', 0) <= 0:
             break
         current += 1
@@ -860,6 +876,16 @@ async def get_user_usage_by_session_user(
     )
 
 
+@router.get('/usage/daily')
+async def get_user_daily_usage_by_session_user(
+    user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)
+):
+    """The last year day by day, without the lifetime totals that take every message to work out."""
+    now = int(time.time())
+    heatmap = await ChatMessages.get_user_daily_usage(user.id, now - 365 * 86400, now, timezone=user.timezone, db=db)
+    return {'heatmap': heatmap, 'current_streak': _calculate_streaks(heatmap)['current']}
+
+
 # Get User By Id
 
 
@@ -931,7 +957,7 @@ async def get_user_oauth_sessions_by_id(
 
 
 @router.get('/{user_id}/profile/image')
-async def get_user_profile_image_by_id(user_id: str, user=Depends(get_verified_user)):
+async def get_user_profile_image_by_id(request: Request, user_id: str, user=Depends(get_verified_user)):
     user = await Users.get_user_by_id(user_id)
     if user:
         if user.profile_image_url:
@@ -947,18 +973,28 @@ async def get_user_profile_image_by_id(user_id: str, user=Depends(get_verified_u
             elif user.profile_image_url.startswith('data:image'):
                 try:
                     header, base64_data = user.profile_image_url.split(',', 1)
-                    image_data = base64.b64decode(base64_data)
                     media_type = header.split(';')[0].lstrip('data:').lower()
 
                     if media_type not in PROFILE_IMAGE_ALLOWED_MIME_TYPES:
                         return FileResponse(f'{STATIC_DIR}/user.png')
 
+                    cache_control = 'private, no-cache'
+                    etag = f'"{hashlib.sha256(user.profile_image_url.encode()).hexdigest()}"'
+                    if request.headers.get('If-None-Match') == etag:
+                        return Response(
+                            status_code=status.HTTP_304_NOT_MODIFIED,
+                            headers={'ETag': etag, 'Cache-Control': cache_control},
+                        )
+
+                    image_data = base64.b64decode(base64_data)
                     return Response(
                         content=image_data,
                         media_type=media_type,
                         headers={
                             'Content-Disposition': 'inline',
                             'X-Content-Type-Options': 'nosniff',
+                            'Cache-Control': cache_control,
+                            'ETag': etag,
                         },
                     )
                 except Exception as e:
@@ -976,7 +1012,10 @@ async def get_user_profile_image_by_id(user_id: str, user=Depends(get_verified_u
 
 @router.get('/{user_id}/profile/banner')
 async def get_user_profile_banner_by_id(
-    user_id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)
+    request: Request,
+    user_id: str,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     profile = await Users.get_user_by_id(user_id, db=db)
     url = profile.profile_banner_image_url if profile else None
@@ -985,10 +1024,22 @@ async def get_user_profile_banner_by_id(
     if not file or file.user_id != user_id or media_type not in PROFILE_IMAGE_ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
 
+    cache_control = 'private, no-cache'
+    etag = f'"{file.id}"'
+    if request.headers.get('If-None-Match') == etag:
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={'ETag': etag, 'Cache-Control': cache_control},
+        )
+
     return FileResponse(
         await asyncio.to_thread(Storage.get_file, file.path),
         media_type=media_type,
-        headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache'},
+        headers={
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': cache_control,
+            'ETag': etag,
+        },
     )
 
 
@@ -1034,6 +1085,9 @@ async def rotate_user_api_key_by_id(
     if target_user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.USER_NOT_FOUND)
 
+    if target_user.archived_at:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
+
     first_user = await Users.get_first_user(db=db)
     if first_user and first_user.id == user_id and session_user.id != user_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
@@ -1044,6 +1098,7 @@ async def rotate_user_api_key_by_id(
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.API_KEY_CREATION_NOT_ALLOWED)
 
+    await require_recent_auth(request)
     api_key = create_api_key()
     await Users.update_user_api_key_by_id(user_id, api_key, db=db)
     await publish_event(
@@ -1126,6 +1181,12 @@ async def update_user_by_id(
 
     if user:
         if form_data.email is not None and form_data.email.lower() != user.email:
+            if not validate_email_format(form_data.email.lower()):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=ERROR_MESSAGES.INVALID_EMAIL_FORMAT,
+                )
+
             email_user = await Users.get_user_by_email(form_data.email.lower(), db=db)
             if email_user:
                 raise HTTPException(
@@ -1261,6 +1322,51 @@ async def delete_user_by_id(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=ERROR_MESSAGES.ACTION_PROHIBITED,
     )
+
+
+# Archive / Restore User By Id
+
+
+async def set_user_archived(request: Request, user_id: str, user, db, archived: bool):
+    # The primary admin and the caller stay, as with delete.
+    first_user = await Users.get_first_user(db=db)
+    if user_id == user.id or (first_user and user_id == first_user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
+
+    target = await Users.get_user_by_id(user_id, db=db)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.USER_NOT_FOUND)
+    if (target.archived_at is not None) == archived:
+        return target
+
+    try:
+        updated = await Users.set_archived(user_id, user.id if archived else None, db=db)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from None
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.USER_NOT_FOUND)
+
+    await publish_event(
+        request,
+        EVENTS.USER_ARCHIVED if archived else EVENTS.USER_RESTORED,
+        actor=user,
+        subject_id=user_id,
+    )
+    return updated
+
+
+@router.post('/{user_id}/archive', response_model=UserModel)
+async def archive_user_by_id(
+    request: Request, user_id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
+):
+    return await set_user_archived(request, user_id, user, db, archived=True)
+
+
+@router.post('/{user_id}/restore', response_model=UserModel)
+async def restore_user_by_id(
+    request: Request, user_id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
+):
+    return await set_user_archived(request, user_id, user, db, archived=False)
 
 
 # Get User Groups By Id

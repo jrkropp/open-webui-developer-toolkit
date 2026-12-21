@@ -28,6 +28,7 @@ from open_webui.utils.skill_files import (
     skill_content_page,
     skill_overview,
 )
+from open_webui.utils.session_pool import get_session
 
 
 # Machines were called terminals, and saved data and older clients can still use the old names.
@@ -141,23 +142,24 @@ async def server_request(connection, path, *, method='GET', body=None, params=No
         raise HTTPException(503, 'A Terminals server key is required')
     url = connection['url'].rstrip('/') + '/' + path.lstrip('/')
     try:
-        async with aiohttp.ClientSession(trust_env=True, timeout=aiohttp.ClientTimeout(total=180)) as session:
-            async with session.request(
-                method,
-                url,
-                headers=bearer_auth_header(connection['key']),
-                json=body,
-                params=params,
-                ssl=AIOHTTP_CLIENT_SESSION_SSL,
-                allow_redirects=False,
-            ) as response:
-                if response.status >= 300:
-                    try:
-                        detail = (await response.json()).get('detail', 'Terminals request failed')
-                    except Exception:
-                        detail = 'Terminals request failed'
-                    raise HTTPException(response.status if response.status >= 400 else 502, detail)
-                return await response.json()
+        session = await get_session()
+        async with session.request(
+            method,
+            url,
+            headers=bearer_auth_header(connection['key']),
+            json=body,
+            params=params,
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            allow_redirects=False,
+            timeout=aiohttp.ClientTimeout(total=180),
+        ) as response:
+            if response.status >= 300:
+                try:
+                    detail = (await response.json()).get('detail', 'Terminals request failed')
+                except Exception:
+                    detail = 'Terminals request failed'
+                raise HTTPException(response.status if response.status >= 400 else 502, detail)
+            return await response.json()
     except (aiohttp.ClientError, asyncio.TimeoutError):
         raise HTTPException(503, 'Terminals is unavailable')
 
@@ -210,16 +212,20 @@ async def has_machine_access(principal_type: str, principal_id: str, machine_id:
     from open_webui.models.access_grants import AccessGrants
     from open_webui.models.config import Config
     from open_webui.models.groups import Groups
-    from open_webui.models.users import Users
     from open_webui.utils.access_control import has_access
+    from open_webui.utils.auth import get_verified_user_by_id
 
     # A personal machine is only ever its owner's.
     if machine_id.startswith('tether:'):
-        return principal_type == 'user' and principal_id == owner_id
+        return (
+            principal_type == 'user'
+            and principal_id == owner_id
+            and await get_verified_user_by_id(principal_id) is not None
+        )
 
     is_admin = False
     if principal_type == 'user':
-        target = await Users.get_user_by_id(principal_id)
+        target = await get_verified_user_by_id(principal_id)
         if not target:
             return False
         if target.role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL:
@@ -407,32 +413,68 @@ def machine_headers(connection):
         return headers
     context = connection['machine_context']
     headers |= {
-        'X-Terminal-Template-Id': connection['template_id'],
+        'X-Machine-Template-Id': connection['template_id'],
         'X-User-Id': context['user_id'],
     }
     if context.get('chat_id'):
-        headers['X-Terminal-Chat-Id'] = context['chat_id']
+        headers['X-Machine-Chat-Id'] = context['chat_id']
     if context.get('model_id'):
-        headers['X-Terminal-Model-Id'] = context['model_id']
+        headers['X-Machine-Model-Id'] = context['model_id']
     return headers
+
+
+async def can_use_session_machine(user, chat, state: dict) -> bool:
+    """Whether a chat's agent machine is the caller's own, or belongs to someone who shared the chat for replies."""
+    from open_webui.models.access_grants import AccessGrants
+    from open_webui.models.folders import Folders
+    from open_webui.models.shared_chats import SharedChats
+    from open_webui.utils.access_control.folders import has_folder_access
+    from open_webui.utils.agents.session import instance_user_id_of
+
+    instance_user_id = instance_user_id_of(state)
+    if instance_user_id == user.id:
+        return True
+    # Mirrors the write channels of Chats.has_chat_access.
+    shared = await SharedChats.get_by_chat_id(chat.id)
+    if (
+        shared
+        and shared.user_id == instance_user_id
+        and shared.chat.get('share_mode') == 'continue'
+        and await AccessGrants.has_access(user.id, 'shared_chat', chat.id, 'read')
+    ):
+        return True
+    folder = await Folders.get_folder_by_id(chat.folder_id) if chat.folder_id else None
+    if (
+        folder
+        and folder.user_id == instance_user_id
+        and (folder.data or {}).get('share_mode') == 'continue'
+        and await has_folder_access(user.id, folder, 'write', None)
+    ):
+        return True
+    return False
 
 
 async def find_machine_connection(user, machine_id, metadata=None, request=None):
     from open_webui.models.chats import Chats
-    from open_webui.models.users import UserModel, Users
+    from open_webui.models.config import Config
     from open_webui.utils.access_control import has_connection_access
-    from open_webui.utils.tether import get_machine_connections
+    from open_webui.utils.auth import get_verified_user_by_id
+    from open_webui.utils.tether import get_tether_machine_connection
 
     if not ENABLE_TOOL_SERVERS:
         raise HTTPException(403, 'Tool servers are disabled')
-    if not isinstance(user, UserModel):
-        user = UserModel(**user)
+    user_id = user['id'] if isinstance(user, dict) else user.id
+    user = await get_verified_user_by_id(user_id)
+    if user is None:
+        raise HTTPException(403, 'Machine access denied')
     metadata = dict(metadata or {})
 
     async def find_instance_user_connection(instance_user_id):
         # Another person's instance is reached as they would reach it, by whoever manages the machine.
         instance_user = (
-            await Users.get_user_by_id(instance_user_id) if await has_machine_write_access(user, machine_id) else None
+            await get_verified_user_by_id(instance_user_id)
+            if await has_machine_write_access(user, machine_id)
+            else None
         )
         if instance_user is None:
             raise HTTPException(403, 'Instance access denied')
@@ -461,7 +503,7 @@ async def find_machine_connection(user, machine_id, metadata=None, request=None)
             # A sub-agent shares the instance and files of its parent chat.
             metadata['chat_id'] = chat_meta.get('parent_chat_id')
             return await find_machine_connection(user, machine_id, metadata, request=request)
-        from open_webui.utils.agents.session import get_session, model_id
+        from open_webui.utils.agents.session import get_session, instance_user_id_of, model_id
 
         folder_id = chat.folder_id
         if folder_id and await get_folder_machine_mismatch(folder_id, machine_id):
@@ -475,12 +517,14 @@ async def find_machine_connection(user, machine_id, metadata=None, request=None)
             if chat is None:
                 raise HTTPException(403, 'Chat access denied')
         shared_session = await get_session(chat)
-        if shared_session and shared_session['machine_id'] != machine_id:
+        if shared_session and (
+            shared_session['machine_id'] != machine_id or not await can_use_session_machine(user, chat, shared_session)
+        ):
             shared_session = None
         if shared_session:
             metadata['model_id'] = model_id(shared_session)
-            instance_user_id = shared_session.get('instance_user_id') or shared_session['user']
-            instance_user = user if instance_user_id == user.id else await Users.get_user_by_id(instance_user_id)
+            instance_user_id = instance_user_id_of(shared_session)
+            instance_user = user if instance_user_id == user.id else await get_verified_user_by_id(instance_user_id)
             if instance_user is None:
                 raise HTTPException(403, 'Agent machine owner is unavailable')
 
@@ -506,8 +550,11 @@ async def find_machine_connection(user, machine_id, metadata=None, request=None)
         return connection
 
     if not machine_id.startswith('template:'):
-        connections = await get_machine_connections(instance_user, include_templates=False)
-        connection = next((c for c in connections if c.get('id') == machine_id), None)
+        if machine_id.startswith('tether:'):
+            connection = await get_tether_machine_connection(instance_user.id, machine_id)
+        else:
+            connections = await Config.get('machines.connections', []) or []
+            connection = next((c for c in connections if c.get('id') == machine_id), None)
         if (
             not connection
             or not connection.get('enabled', True)
@@ -535,7 +582,7 @@ async def find_machine_connection(user, machine_id, metadata=None, request=None)
 
     principal = instance_user
     if not shared_session and scope == 'chat' and chat:
-        owner = user if chat.user_id == user.id else await Users.get_user_by_id(chat.user_id)
+        owner = user if chat.user_id == user.id else await get_verified_user_by_id(chat.user_id)
         if owner is None:
             raise HTTPException(403, 'Chat owner is unavailable')
         if (
@@ -545,6 +592,13 @@ async def find_machine_connection(user, machine_id, metadata=None, request=None)
         ):
             raise HTTPException(403, 'Machine connection access denied')
         principal = owner
+    elif (
+        scope == 'chat'
+        and chat
+        and chat.user_id not in (user.id, instance_user.id)
+        and not await get_verified_user_by_id(chat.user_id)
+    ):
+        raise HTTPException(403, 'Chat owner is unavailable')
     if not await has_connection_write_access(principal, connection):
         await require_machine_access(principal, machine_id)
 
@@ -697,11 +751,13 @@ async def get_folder_machine_mismatch(folder_id, machine_id):
         return None
     if folder_machine['machine_id'].startswith('template:'):
         # A machine per chat or model is not one place, so the folder only suggests it.
-        from open_webui.models.users import Users
         from open_webui.models.folders import Folders
+        from open_webui.utils.auth import get_verified_user_by_id
 
         folder = await Folders.get_folder_by_id(folder_id)
-        owner = await Users.get_user_by_id(folder.user_id)
+        owner = await get_verified_user_by_id(folder.user_id)
+        if not owner:
+            return None
         try:
             _, template = await template_connection(owner, folder_machine['machine_id'])
         except HTTPException:
@@ -862,6 +918,21 @@ async def save_tool_result_to_machine(request, user, metadata: dict | None, cont
 
 async def get_machine_file(request, user, metadata: dict, path: str, *, max_bytes: int) -> bytes:
     """Read a bounded file through the authorized terminal connection."""
+    return await _read_from_machine(
+        request, user, metadata, 'GET', f'/files/view?path={quote(path, safe="")}', path, max_bytes=max_bytes
+    )
+
+
+async def get_machine_archive(request, user, metadata: dict, path: str, *, max_bytes: int) -> bytes:
+    """Read a file or a whole folder as one bounded zip, through the authorized terminal connection."""
+    return await _read_from_machine(
+        request, user, metadata, 'POST', '/files/archive', path, body={'paths': [path]}, max_bytes=max_bytes
+    )
+
+
+async def _read_from_machine(
+    request, user, metadata: dict, method: str, endpoint: str, path: str, *, body: dict | None = None, max_bytes: int
+) -> bytes:
     import aiohttp
     from open_webui.env import AIOHTTP_CLIENT_SESSION_TOOL_SERVER_SSL
 
@@ -877,10 +948,12 @@ async def get_machine_file(request, user, metadata: dict, path: str, *, max_byte
         timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MACHINE),
         trust_env=True,
     ) as session:
-        async with session.get(
-            f'{base_url}/files/view?path={quote(path, safe="")}',
+        async with session.request(
+            method,
+            f'{base_url}{endpoint}',
             headers=headers,
             cookies=cookies,
+            json=body,
             ssl=AIOHTTP_CLIENT_SESSION_TOOL_SERVER_SSL,
             allow_redirects=False,
         ) as response:
@@ -892,6 +965,55 @@ async def get_machine_file(request, user, metadata: dict, path: str, *, max_byte
                     raise ValueError(f'File exceeds the {max_bytes}-byte limit.')
                 data.extend(chunk)
     return bytes(data)
+
+
+def needs_content_extraction(path: str) -> bool:
+    """Whether read_file on this machine path goes to the Content Extraction Engine: not text or an image."""
+    import mimetypes
+
+    from open_webui.retrieval.loaders.main import known_source_ext
+
+    name = posixpath.basename(path.replace('\\', '/'))
+    extension = posixpath.splitext(name)[1][1:].lower()
+    content_type = mimetypes.guess_type(name)[0] or ''
+    # No extension (Dockerfile, LICENSE) is nearly always text.
+    return bool(extension) and extension not in known_source_ext and not content_type.startswith(('text/', 'image/'))
+
+
+async def parse_machine_document(request, user, metadata: dict, path: str) -> str:
+    """A machine file's text, as Open Terminal's read_file would give it but extracted by the Content Extraction Engine."""
+    import mimetypes
+    import tempfile
+
+    from open_webui.models.config import Config
+    from open_webui.retrieval.utils import build_loader_from_config
+    from open_webui.routers.retrieval import RETRIEVAL_CONFIG_KEYS
+
+    config = await Config.get_many(*RETRIEVAL_CONFIG_KEYS.values())
+    max_size = config['rag.file.max_size']
+    data = await get_machine_file(
+        request, user, metadata, path, max_bytes=int(max_size) * 1024 * 1024 if max_size else float('inf')
+    )
+    # Like read_file, a file that is text under an unfamiliar extension is read as it is.
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        pass
+    name = posixpath.basename(path.replace('\\', '/'))
+    extension = posixpath.splitext(name)[1].lower()
+    allowed = [ext for ext in config['rag.file.allowed_extensions'] or [] if ext]
+    if allowed and extension[1:] not in allowed:
+        raise ValueError(f'File type {extension[1:]} is not allowed')
+    fd, temporary = tempfile.mkstemp(suffix=extension)
+    try:
+        with open(fd, 'wb') as f:
+            f.write(data)
+        loader = build_loader_from_config(config)
+        loader.user = user
+        docs = await loader.aload(name, mimetypes.guess_type(name)[0], temporary)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return '\n\n'.join(doc.page_content for doc in docs)
 
 
 async def get_chat_folder_directory(metadata: dict) -> str | None:

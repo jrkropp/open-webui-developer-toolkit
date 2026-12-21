@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
 	import { getContext, onMount } from 'svelte';
@@ -16,6 +17,7 @@
 	import { copyToClipboard } from '$lib/utils';
 
 	import Modal from '../common/Modal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Link from '../icons/Link.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import AccessControl from '$lib/components/workspace/common/AccessControl.svelte';
@@ -31,10 +33,10 @@
 	const shareLocalChat = async () => {
 		const _chat = chat;
 
-		const sharedChat = await shareChatById(localStorage.token, chatId, shareMode);
+		const sharedChat = await shareChatById(getAccessToken(), chatId, shareMode);
 		shareUrl = `${window.location.origin}/s/${sharedChat.share_id}`;
 		console.log(shareUrl);
-		chat = await getChatById(localStorage.token, chatId);
+		chat = await getChatById(getAccessToken(), chatId);
 
 		return shareUrl;
 	};
@@ -72,9 +74,10 @@
 	const loadAccessGrants = async () => {
 		if (!chatId) return;
 		try {
-			accessGrants = (await getChatAccessGrants(localStorage.token, chatId)) ?? [];
+			accessGrants = (await getChatAccessGrants(getAccessToken(), chatId)) ?? [];
 			shareMode = chat?.share_id
-				? ((await getChatByShareId(localStorage.token, chat.share_id))?.chat?.share_mode ?? null)
+				? ((await getChatByShareId(getAccessToken(), chat.share_id).catch(() => null))?.chat
+						?.share_mode ?? null)
 				: null;
 		} catch (e) {
 			console.error('Failed to load access grants', e);
@@ -87,7 +90,7 @@
 			if (!chat.share_id) {
 				await shareLocalChat();
 			}
-			await updateChatAccessGrants(localStorage.token, chatId, accessGrants, shareMode);
+			await updateChatAccessGrants(getAccessToken(), chatId, accessGrants, shareMode);
 			toast.success($i18n.t('Access updated'));
 		} catch (e) {
 			toast.error(`${e}`);
@@ -96,6 +99,7 @@
 	};
 
 	export let show = false;
+	let showDeleteLinkConfirm = false;
 
 	const isDifferentChat = (_chat) => {
 		if (!chat) {
@@ -110,7 +114,7 @@
 	$: if (show) {
 		(async () => {
 			if (chatId) {
-				const _chat = await getChatById(localStorage.token, chatId);
+				const _chat = await getChatById(getAccessToken(), chatId);
 				if (isDifferentChat(_chat)) {
 					chat = _chat;
 				}
@@ -122,6 +126,19 @@
 		})();
 	}
 </script>
+
+<ConfirmDialog
+	bind:show={showDeleteLinkConfirm}
+	confirmLabel={$i18n.t('Delete')}
+	on:confirm={async () => {
+		const res = await deleteSharedChatById(getAccessToken(), chatId);
+
+		if (res) {
+			chat = await getChatById(getAccessToken(), chatId);
+			await loadAccessGrants();
+		}
+	}}
+/>
 
 <Modal ariaLabel={$i18n.t('Share Chat')} bind:show size="md">
 	<div>
@@ -147,16 +164,7 @@
 							<span class=" underline">{$i18n.t('before')}</span>.</a
 						>
 						{$i18n.t('Click here to')}
-						<button
-							class="underline"
-							on:click={async () => {
-								const res = await deleteSharedChatById(localStorage.token, chatId);
-
-								if (res) {
-									chat = await getChatById(localStorage.token, chatId);
-									await loadAccessGrants();
-								}
-							}}
+						<button class="underline" on:click={() => (showDeleteLinkConfirm = true)}
 							>{$i18n.t('delete this link')}
 						</button>
 						{$i18n.t('and create a new shared link.')}

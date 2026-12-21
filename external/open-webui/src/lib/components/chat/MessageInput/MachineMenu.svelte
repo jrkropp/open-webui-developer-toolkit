@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	export let modelId: string | null = null;
 	import { getContext, tick } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -6,9 +7,8 @@
 	import UserMachinesModal from '../UserMachinesModal.svelte';
 	import { updateChatById } from '$lib/apis/chats';
 	import { toast } from 'svelte-sonner';
-	import MachineSystemInfoModal from '../MachineSystemInfoModal.svelte';
+	import MachineSettingsModal from '../MachineSettingsModal.svelte';
 	import MachineFilesModal from '../MachineFilesModal.svelte';
-	import MachineSessionsModal from '../MachineSessionsModal.svelte';
 	import WorkingDirectoryMenu from './WorkingDirectoryMenu.svelte';
 	import type { MachineContext } from '$lib/types';
 
@@ -34,6 +34,13 @@
 	const { chatId: activeChatId, temporary } = getChatContext();
 
 	const i18n = getContext<any>('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('Restarting {{name}}…')
+	// $i18n.t('Stopping {{name}}…')
+	// $i18n.t('Starting {{name}}…')
+	// $i18n.t('{{name}} restarted')
+	// $i18n.t('{{name}} stopped')
+	// $i18n.t('{{name}} started')
 	export let selectedMachineId: Pick<Writable<string | null>, 'subscribe' | 'set'>;
 
 	const rowClass =
@@ -159,13 +166,12 @@
 	};
 	let info: { target: MachineTarget; label: string } | null = null;
 	let files: { target: MachineTarget; label: string } | null = null;
-	let sessions: { target: MachineTarget; label: string } | null = null;
 	const openTargetModal = async (
 		selector: string,
 		label: string,
 		show: (opened: { target: MachineTarget; label: string }) => void
 	) => {
-		const target = resolveMachineTarget(selector, systemMachines, localStorage.token ?? '', {
+		const target = resolveMachineTarget(selector, systemMachines, getAccessToken() ?? '', {
 			chatId: $activeChatId || null,
 			modelId: modelId
 		});
@@ -176,15 +182,13 @@
 	};
 	const openFiles = (selector: string, label: string) =>
 		openTargetModal(selector, label, (opened) => (files = opened));
-	const openSessions = (selector: string, label: string) =>
-		openTargetModal(selector, label, (opened) => (sessions = opened));
 	const openInfo = async (selector: string, label: string) => {
 		if (
 			systemMachines.find((t) => !!selector && t.id === selector)?.scope === 'chat' &&
 			!isSavedChatId($activeChatId)
 		)
 			return;
-		const target = resolveMachineTarget(selector, systemMachines, localStorage.token ?? '', {
+		const target = resolveMachineTarget(selector, systemMachines, getAccessToken() ?? '', {
 			chatId: $activeChatId || null,
 			modelId: modelId
 		});
@@ -326,7 +330,6 @@
 						onStart={() => runLifecycle(machine.id, label, 'start')}
 						onInfo={reachable ? () => openInfo(machine.id, label) : null}
 						onFiles={reachable ? () => openFiles(machine.id, label) : null}
-						onSessions={reachable ? () => openSessions(machine.id, label) : null}
 						onSettings={owned && !locked ? () => openMachineDialog(machine.id) : null}
 					/>
 				</div>
@@ -450,7 +453,7 @@
 
 {#if info}
 	{#key info}
-		<MachineSystemInfoModal target={info.target} label={info.label} onClose={() => (info = null)} />
+		<MachineSettingsModal target={info.target} label={info.label} onClose={() => (info = null)} />
 	{/key}
 {/if}
 
@@ -465,7 +468,7 @@
 			bind:machineContext
 			onSelect={async (path) => {
 				if (isSavedChatId(chatId)) {
-					await updateChatById(localStorage.token, chatId!, { working_directory: path });
+					await updateChatById(getAccessToken(), chatId!, { working_directory: path });
 				}
 			}}
 			disabled={disabled || locked}
@@ -485,16 +488,6 @@
 {#if files}
 	{#key files}
 		<MachineFilesModal target={files.target} label={files.label} onClose={() => (files = null)} />
-	{/key}
-{/if}
-
-{#if sessions}
-	{#key sessions}
-		<MachineSessionsModal
-			target={sessions.target}
-			label={sessions.label}
-			onClose={() => (sessions = null)}
-		/>
 	{/key}
 {/if}
 

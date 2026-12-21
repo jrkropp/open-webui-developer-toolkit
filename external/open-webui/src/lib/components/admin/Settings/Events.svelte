@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Writable } from 'svelte/store';
@@ -39,6 +40,7 @@
 	let targetUserIds: string[] = [];
 	let targetGroupIds: string[] = [];
 	let targetQuery = '';
+	let targetResultsMessage = '';
 	let targetUserResults: any[] = [];
 	let targetGroupResults: any[] = [];
 	let groups: any[] = [];
@@ -76,9 +78,9 @@
 
 	const load = async () => {
 		const [catalog, webhookList, groupList] = await Promise.all([
-			getEvents(localStorage.token),
-			getEventWebhooks(localStorage.token),
-			getGroups(localStorage.token, true).catch(() => [])
+			getEvents(getAccessToken()),
+			getEventWebhooks(getAccessToken()),
+			getGroups(getAccessToken(), true).catch(() => [])
 		]);
 		eventItems = [...(catalog?.events ?? [])].sort((a, b) => a.event.localeCompare(b.event));
 		webhooks = sortWebhooks(webhookList ?? []);
@@ -257,7 +259,7 @@
 
 		await Promise.all(
 			targetUserIds.map(async (id) => {
-				const user = await getUserInfoById(localStorage.token, id).catch(() => null);
+				const user = await getUserInfoById(getAccessToken(), id).catch(() => null);
 				if (user) {
 					selectedUsers = { ...selectedUsers, [id]: user };
 				}
@@ -268,7 +270,7 @@
 			targetGroupIds.map(async (id) => {
 				const group =
 					groups.find((group) => group.id === id) ??
-					(await getGroupInfoById(localStorage.token, id).catch(() => null));
+					(await getGroupInfoById(getAccessToken(), id).catch(() => null));
 				if (group) {
 					selectedGroups = { ...selectedGroups, [id]: group };
 				}
@@ -281,6 +283,7 @@
 		if (!query) {
 			targetUserResults = [];
 			targetGroupResults = [];
+			targetResultsMessage = '';
 			return;
 		}
 
@@ -289,12 +292,19 @@
 			.filter((group: any) => !targetGroupIds.includes(group.id))
 			.slice(0, 5);
 
-		const res = await searchUsers(localStorage.token, targetQuery, 'name', 'asc', 1).catch(
+		const res = await searchUsers(getAccessToken(), targetQuery, 'name', 'asc', 1).catch(
 			() => null
 		);
 		targetUserResults = (res?.users ?? [])
 			.filter((user: any) => !targetUserIds.includes(user.id))
 			.slice(0, 5);
+		const count = targetGroupResults.length + targetUserResults.length;
+		targetResultsMessage =
+			count === 0
+				? $i18n.t('No results found')
+				: count === 1
+					? $i18n.t('1 item')
+					: $i18n.t('{{count}} items', { count });
 	};
 
 	const handleTargetSearch = () => {
@@ -347,9 +357,9 @@
 
 		try {
 			if (editing) {
-				await updateEventWebhook(localStorage.token, form.id, payload);
+				await updateEventWebhook(getAccessToken(), form.id, payload);
 			} else {
-				await createEventWebhook(localStorage.token, payload);
+				await createEventWebhook(getAccessToken(), payload);
 			}
 			await load();
 			resetForm();
@@ -365,7 +375,7 @@
 		}
 
 		try {
-			await deleteEventWebhook(localStorage.token, webhook.id);
+			await deleteEventWebhook(getAccessToken(), webhook.id);
 			await load();
 			resetForm();
 			toast.success($i18n.t('Webhook deleted'));
@@ -379,7 +389,7 @@
 		webhooks = webhooks.map((item) => (item.id === webhook.id ? { ...item, enabled } : item));
 
 		try {
-			await updateEventWebhook(localStorage.token, webhook.id, { enabled });
+			await updateEventWebhook(getAccessToken(), webhook.id, { enabled });
 		} catch (error) {
 			webhooks = webhooks.map((item) =>
 				item.id === webhook.id ? { ...item, enabled: previous } : item
@@ -521,6 +531,9 @@
 							{/if}
 
 							<div class="relative">
+								<div class="sr-only" aria-live="polite" aria-atomic="true">
+									{targetResultsMessage}
+								</div>
 								<input
 									data-settings-search
 									class={`w-full text-xs ${inputClass}`}

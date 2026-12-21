@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { config, models, settings } from '$lib/stores';
 	import { getContext, onMount, tick } from 'svelte';
@@ -24,6 +25,7 @@
 	import AdminSettingSaveButton from './AdminSettingSaveButton.svelte';
 	import { getChangedKeys } from '$lib/utils';
 	import SettingsSelect from '$lib/components/common/SettingsSelect.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	const i18n: Writable<i18nType> = getContext('i18n');
 
@@ -42,6 +44,7 @@
 	let valves: any = null;
 	let valves_spec: any = null;
 	let selectedPipelineIdx = 0;
+	let showDeleteConfirm = false;
 
 	let savedConfig: Record<string, any> | null = null;
 
@@ -77,7 +80,7 @@
 			}
 
 			const res = await updatePipelineValves(
-				localStorage.token,
+				getAccessToken(),
 				pipeline.id,
 				valves,
 				selectedPipelinesUrlIdx
@@ -88,7 +91,7 @@
 			if (res) {
 				toast.success($i18n.t('Valves updated successfully'));
 				setPipelines();
-				models.set(await getModels(localStorage.token));
+				models.set(await getModels(getAccessToken()));
 				saveHandler();
 			}
 		} else {
@@ -106,15 +109,11 @@
 		savedConfig = null;
 
 		valves_spec = await getPipelineValvesSpec(
-			localStorage.token,
+			getAccessToken(),
 			pipelines[idx].id,
 			selectedPipelinesUrlIdx
 		);
-		valves = await getPipelineValves(
-			localStorage.token,
-			pipelines[idx].id,
-			selectedPipelinesUrlIdx
-		);
+		valves = await getPipelineValves(getAccessToken(), pipelines[idx].id, selectedPipelinesUrlIdx);
 
 		for (const property in valves_spec.properties) {
 			if (valves_spec.properties[property]?.type === 'array') {
@@ -133,7 +132,7 @@
 
 		if ((PIPELINES_LIST ?? []).length > 0) {
 			console.debug(selectedPipelinesUrlIdx);
-			const loadedPipelines = await getPipelines(localStorage.token, selectedPipelinesUrlIdx);
+			const loadedPipelines = await getPipelines(getAccessToken(), selectedPipelinesUrlIdx);
 			pipelines = loadedPipelines;
 
 			if (loadedPipelines.length > 0) {
@@ -148,7 +147,7 @@
 	const addPipelineHandler = async () => {
 		downloading = true;
 		const res = await downloadPipeline(
-			localStorage.token,
+			getAccessToken(),
 			pipelineDownloadUrl,
 			selectedPipelinesUrlIdx
 		).catch((error) => {
@@ -159,7 +158,7 @@
 		if (res) {
 			toast.success($i18n.t('Pipeline downloaded successfully'));
 			setPipelines();
-			models.set(await getModels(localStorage.token));
+			models.set(await getModels(getAccessToken()));
 		}
 
 		downloading = false;
@@ -173,7 +172,7 @@
 
 			console.log(file);
 
-			const res = await uploadPipeline(localStorage.token, file, selectedPipelinesUrlIdx).catch(
+			const res = await uploadPipeline(getAccessToken(), file, selectedPipelinesUrlIdx).catch(
 				(error) => {
 					console.error(error);
 					toast.error($i18n.t('Something went wrong :/'));
@@ -184,7 +183,7 @@
 			if (res) {
 				toast.success($i18n.t('Pipeline downloaded successfully'));
 				setPipelines();
-				models.set(await getModels(localStorage.token));
+				models.set(await getModels(getAccessToken()));
 			}
 		} else {
 			toast.error($i18n.t('No file selected'));
@@ -208,24 +207,22 @@
 			return;
 		}
 
-		const res = await deletePipeline(
-			localStorage.token,
-			pipeline.id,
-			selectedPipelinesUrlIdx
-		).catch((error) => {
-			toast.error(`${error}`);
-			return null;
-		});
+		const res = await deletePipeline(getAccessToken(), pipeline.id, selectedPipelinesUrlIdx).catch(
+			(error) => {
+				toast.error(`${error}`);
+				return null;
+			}
+		);
 
 		if (res) {
 			toast.success($i18n.t('Pipeline deleted successfully'));
 			setPipelines();
-			models.set(await getModels(localStorage.token));
+			models.set(await getModels(getAccessToken()));
 		}
 	};
 
 	onMount(async () => {
-		PIPELINES_LIST = await getPipelinesList(localStorage.token);
+		PIPELINES_LIST = await getPipelinesList(getAccessToken());
 		console.log(PIPELINES_LIST);
 
 		const pipelinesList = PIPELINES_LIST ?? [];
@@ -376,7 +373,7 @@
 									<button
 										class={actionButtonClass}
 										on:click={() => {
-											deletePipelineHandler();
+											showDeleteConfirm = true;
 										}}
 										type="button"
 									>
@@ -486,3 +483,10 @@
 		</div>
 	{/if}
 </form>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	title={$i18n.t('Delete {{name}}?', { name: pipelines?.[selectedPipelineIdx]?.name ?? '' })}
+	confirmLabel={$i18n.t('Delete')}
+	on:confirm={deletePipelineHandler}
+/>

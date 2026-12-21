@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import UserSettingRow from './UserSettingRow.svelte';
 	import UserSettingSection from './UserSettingSection.svelte';
 	import { canUseNotificationTargets } from '$lib/utils/settings-access';
@@ -15,6 +16,7 @@
 
 	import { config, settings, user } from '$lib/stores';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import SettingsSelect from '$lib/components/common/SettingsSelect.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
@@ -65,6 +67,8 @@
 	let savingTarget = false;
 	let editingId: string | null = null;
 	let formOpen = false;
+	let showDeleteConfirm = false;
+	let deleteTargetId: string | null = null;
 	let form = {
 		id: '',
 		url: '',
@@ -108,8 +112,8 @@
 		loadedTargets = true;
 		try {
 			const [eventResult, targetResult] = await Promise.allSettled([
-				getNotificationEvents(localStorage.token),
-				getNotificationTargets(localStorage.token)
+				getNotificationEvents(getAccessToken()),
+				getNotificationTargets(getAccessToken())
 			]);
 
 			if (eventResult.status === 'fulfilled' && eventResult.value?.length) {
@@ -171,9 +175,9 @@
 			};
 
 			if (editingId) {
-				await updateNotificationTarget(localStorage.token, editingId, payload);
+				await updateNotificationTarget(getAccessToken(), editingId, payload);
 			} else {
-				await createNotificationTarget(localStorage.token, payload);
+				await createNotificationTarget(getAccessToken(), payload);
 			}
 
 			await loadTargets();
@@ -188,7 +192,7 @@
 
 	const patchTarget = async (target: NotificationTarget, patch: Partial<NotificationTarget>) => {
 		try {
-			await updateNotificationTarget(localStorage.token, target.id, patch);
+			await updateNotificationTarget(getAccessToken(), target.id, patch);
 			await loadTargets();
 		} catch (error) {
 			toast.error(`${error}`);
@@ -197,7 +201,7 @@
 
 	const sendTest = async (target: NotificationTarget) => {
 		try {
-			await testNotificationTarget(localStorage.token, target.id);
+			await testNotificationTarget(getAccessToken(), target.id);
 			toast.success($i18n.t('Test notification sent.'));
 		} catch (error) {
 			toast.error(`${error}`);
@@ -205,7 +209,10 @@
 	};
 
 	onMount(async () => {
-		notificationEnabled = $settings.notificationEnabled ?? false;
+		// The setting syncs across browsers, but permission is granted per browser.
+		notificationEnabled =
+			($settings.notificationEnabled ?? false) &&
+			(!!window.tether || ('Notification' in window && Notification.permission === 'granted'));
 		notificationSound = $settings?.notificationSound ?? true;
 		const savedSound = $settings?.notificationSoundType ?? 'chime';
 		notificationSoundType = notificationSoundStyles.includes(savedSound) ? savedSound : 'chime';
@@ -361,7 +368,7 @@
 											class="text-[0.625rem] text-base-400 transition-colors duration-100 hover:text-base-600 dark:hover:text-base-300"
 											type="button"
 											on:click={async () => {
-												await setDefaultNotificationTarget(localStorage.token, target.id);
+												await setDefaultNotificationTarget(getAccessToken(), target.id);
 												await loadTargets();
 											}}
 										>
@@ -378,9 +385,9 @@
 									<button
 										class="text-[0.625rem] text-base-400 transition-colors duration-100 hover:text-base-600 dark:hover:text-base-300"
 										type="button"
-										on:click={async () => {
-											await deleteNotificationTarget(localStorage.token, target.id);
-											await loadTargets();
+										on:click={() => {
+											deleteTargetId = target.id;
+											showDeleteConfirm = true;
 										}}
 									>
 										{$i18n.t('Remove')}
@@ -406,6 +413,16 @@
 		</UserSettingSection>
 	</div>
 </div>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	confirmLabel={$i18n.t('Remove')}
+	on:confirm={async () => {
+		if (!deleteTargetId) return;
+		await deleteNotificationTarget(getAccessToken(), deleteTargetId);
+		await loadTargets();
+	}}
+/>
 
 <Modal
 	ariaLabel={editingId

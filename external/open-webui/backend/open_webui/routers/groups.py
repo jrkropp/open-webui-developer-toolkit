@@ -232,17 +232,19 @@ async def add_user_to_group(
 ):
     try:
         if form_data.user_ids:
-            form_data.user_ids = await Users.get_valid_user_ids(form_data.user_ids, db=db)
+            stmt = select(User.id).where(User.id.in_(form_data.user_ids), User.archived_at.is_(None))
+            form_data.user_ids = list((await db.execute(stmt)).scalars())
 
         group = await Groups.add_users_to_group(id, form_data.user_ids, db=db)
         if group:
-            await publish_event(
-                request,
-                EVENTS.GROUP_MEMBER_ADDED,
-                actor=user,
-                subject_id=id,
-                data={'user_ids': form_data.user_ids},
-            )
+            if form_data.user_ids:
+                await publish_event(
+                    request,
+                    EVENTS.GROUP_MEMBER_ADDED,
+                    actor=user,
+                    subject_id=id,
+                    data={'user_ids': form_data.user_ids},
+                )
             return GroupResponse(
                 **group.model_dump(),
                 member_count=await Groups.get_group_member_count_by_id(group.id, db=db),
@@ -472,7 +474,9 @@ async def inspect_group_members(
     elif membership == 'inherited':
         stmt = stmt.where(User.id.not_in(direct))
     if query:
-        stmt = stmt.where(or_(User.name.ilike(f'%{query}%'), User.email.ilike(f'%{query}%')))
+        stmt = stmt.where(
+            or_(User.name.icontains(query, autoescape=True), User.email.icontains(query, autoescape=True))
+        )
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     users = (await db.execute(stmt.order_by(User.name, User.id).offset((page - 1) * 30).limit(30))).scalars().all()
     descendant = descendant_groups([id])
@@ -492,6 +496,7 @@ async def inspect_group_members(
                 name=u.name,
                 email=u.email,
                 role=u.role,
+                archived_at=u.archived_at,
                 membership_type='direct' if id in sources[u.id] else 'inherited',
                 via_group_ids=sorted(gid for gid in sources[u.id] if gid != id),
             )

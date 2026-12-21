@@ -81,7 +81,7 @@ export const createNewChat = async (
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			chat: chat,
@@ -179,7 +179,7 @@ export const importChats = async (token: string, chats: object[]) => {
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
 			chats
@@ -1151,7 +1151,11 @@ export const shareChatById = async (token: string, id: string, shareMode?: 'cont
 	return res;
 };
 
-export const updateChatFolderIdById = async (token: string, id: string, folderId?: string) => {
+export const updateChatFolderIdById = async (
+	token: string,
+	id: string,
+	folderId?: string | null
+) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}/folder`, {
@@ -1502,7 +1506,7 @@ export const resolveChatMessageToolCall = async (
 export type ChatChild = {
 	id: string;
 	title: string;
-	type: 'subagent' | 'timer';
+	type: 'subagent' | 'process' | 'timer';
 	status: 'waiting' | 'running' | 'scheduled' | 'done';
 	created_at: number;
 	due_at: number | null;
@@ -1512,7 +1516,7 @@ export const getChatChildren = async (token: string, id: string): Promise<ChatCh
 	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}/children`, {
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			...(token && { authorization: `Bearer ${token}` })
 		}
 	});
 	if (!res.ok) throw getErrorDetail(await res.json());
@@ -1844,7 +1848,7 @@ export const downloadChatStats = async (
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
-			Authorization: `Bearer ${token}`
+			...(token && { Authorization: `Bearer ${token}` })
 		}
 	}).catch((err) => {
 		console.error(err);

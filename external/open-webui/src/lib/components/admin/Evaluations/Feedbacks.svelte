@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import { toast } from 'svelte-sonner';
 	import fileSaver from 'file-saver';
@@ -26,6 +27,7 @@
 	import Pagination from '$lib/components/common/Pagination.svelte';
 	import FeedbackMenu from './FeedbackMenu.svelte';
 	import FeedbackModal from './FeedbackModal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
@@ -64,6 +66,8 @@
 
 	let showFeedbackModal = false;
 	let selectedFeedback = null;
+	let showDeleteConfirm = false;
+	let deleteFeedbackId = '';
 
 	const openFeedbackModal = (feedback) => {
 		showFeedbackModal = true;
@@ -80,7 +84,7 @@
 	const getFeedbacks = async () => {
 		try {
 			const res = await getFeedbackItems(
-				localStorage.token,
+				getAccessToken(),
 				orderBy,
 				direction,
 				page,
@@ -119,7 +123,7 @@
 
 	const loadModelIds = async () => {
 		try {
-			const res = await getFeedbackModelIds(localStorage.token);
+			const res = await getFeedbackModelIds(getAccessToken());
 			if (res) {
 				modelIds = res;
 			}
@@ -129,7 +133,7 @@
 	};
 
 	const deleteFeedbackHandler = async (feedbackId: string) => {
-		const response = await deleteFeedbackById(localStorage.token, feedbackId).catch((err) => {
+		const response = await deleteFeedbackById(getAccessToken(), feedbackId).catch((err) => {
 			toast.error(err);
 			return null;
 		});
@@ -207,12 +211,10 @@
 	};
 
 	const exportHandler = async (format: 'json' | 'csv' = 'json') => {
-		const _feedbacks = await exportAllFeedbacks(localStorage.token, selectedModelId).catch(
-			(err) => {
-				toast.error(err);
-				return null;
-			}
-		);
+		const _feedbacks = await exportAllFeedbacks(getAccessToken(), selectedModelId).catch((err) => {
+			toast.error(err);
+			return null;
+		});
 
 		if (_feedbacks) {
 			if (format === 'csv') {
@@ -235,6 +237,12 @@
 
 <FeedbackModal bind:show={showFeedbackModal} {selectedFeedback} onClose={closeFeedbackModal} />
 
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	confirmLabel={$i18n.t('Delete')}
+	on:confirm={() => withListFocus(listElement, deleteFeedbackId, deleteFeedbackHandler)}
+/>
+
 <h2 class="mb-1 text-sm font-normal text-base-900 dark:text-base-0">
 	<slot name="title" />
 </h2>
@@ -242,10 +250,19 @@
 <div bind:this={listElement}>
 	<div class="sticky top-0 z-10 pb-1 bg-base-0 dark:bg-base-900">
 		<div class="flex h-8 items-center gap-1">
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if query && items !== null}
+					{(total ?? items.length === 0)
+						? $i18n.t('No feedback found')
+						: (total ?? items.length === 1)
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: total ?? items.length })}
+				{/if}
+			</div>
 			<label
 				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 			>
-				<FileNavIcon name="search" size={14} class="shrink-0" />
+				<FileNavIcon name="search" class="size-3.5 shrink-0" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -585,8 +602,9 @@
 
 								<td class="px-1.5 py-1 text-end" on:click={(e) => e.stopPropagation()}>
 									<FeedbackMenu
-										on:delete={(e) => {
-											withListFocus(listElement, feedback.id, deleteFeedbackHandler);
+										on:delete={() => {
+											deleteFeedbackId = feedback.id;
+											showDeleteConfirm = true;
 										}}
 									>
 										<button

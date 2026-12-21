@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getPageContext, onTabLeave } from '$lib/utils/page';
 	import { beforeNavigate } from '$app/navigation';
 	const { goto } = getPageContext();
@@ -75,7 +76,7 @@
 		const request = ++comparisonRequest;
 		comparing = true;
 		try {
-			const result = await getToolHistoryDiff(localStorage.token, id, selected.id, version_id);
+			const result = await getToolHistoryDiff(getAccessToken(), id, selected.id, version_id);
 			if (request === comparisonRequest) comparison = result;
 		} catch (error: any) {
 			if (request === comparisonRequest) toast.error(error?.detail || String(error));
@@ -118,6 +119,7 @@
 
 	// The tool's image, shown in the chat tool picker like a connector's.
 	let profileImageInput: HTMLInputElement;
+	let profileImageButton: HTMLButtonElement;
 	const profileImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 	$: profileImageUrl =
 		(selected ? selected.snapshot.meta?.profile_image_url : meta.profile_image_url) ?? '';
@@ -302,7 +304,7 @@ class Tools:
 			if (meta.profile_image_url?.startsWith('data:')) {
 				const blob = await (await fetch(meta.profile_image_url)).blob();
 				const uploaded = await uploadFile(
-					localStorage.token,
+					getAccessToken(),
 					new File([blob], `profile.${blob.type.split('/')[1].split('+')[0]}`, {
 						type: blob.type
 					}),
@@ -371,7 +373,7 @@ class Tools:
 	onChange={async () => {
 		if (edit && id) {
 			try {
-				const saved = await updateToolAccessGrants(localStorage.token, id, accessGrants);
+				const saved = await updateToolAccessGrants(getAccessToken(), id, accessGrants);
 				savedAccessGrants = structuredClone(saved.access_grants);
 				toast.success($i18n.t('Saved'));
 			} catch (error: any) {
@@ -458,6 +460,7 @@ class Tools:
 				/>
 				<Tooltip content={$i18n.t('Upload')}>
 					<button
+						bind:this={profileImageButton}
 						class="block size-9 overflow-hidden rounded-lg"
 						type="button"
 						aria-label={$i18n.t('Upload')}
@@ -472,7 +475,10 @@ class Tools:
 						class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
 						type="button"
 						aria-label={$i18n.t('Remove')}
-						on:click={() => (meta = { ...meta, profile_image_url: undefined })}
+						on:click={() => {
+							meta = { ...meta, profile_image_url: undefined };
+							profileImageButton.focus();
+						}}
 					>
 						<XMark className="size-2.5" strokeWidth="2.5" />
 					</button>

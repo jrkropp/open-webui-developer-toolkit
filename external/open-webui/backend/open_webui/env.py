@@ -150,15 +150,17 @@ INSTANCE_ID = os.getenv('INSTANCE_ID', str(uuid4()))
 
 ENABLE_DB_MIGRATIONS = os.getenv('ENABLE_DB_MIGRATIONS', 'True').lower() == 'true'
 
-# Swap the JSON encoder/decoder used across the app (HTTP request bodies, JSONResponse
-# bodies, upstream provider responses, socket.io payloads) from the stdlib `json` module
-# to orjson. Faster, but stricter: see open_webui/utils/json_codec.py for the differences.
-ENABLE_ORJSON = os.getenv('ENABLE_ORJSON', 'True').lower() == 'true'
+# Parse JSON across the app (HTTP request bodies, upstream provider responses, socket.io
+# payloads, DB JSON columns) with jiter instead of the stdlib `json` module. Serializing
+# stays stdlib either way: see open_webui/utils/json_codec.py.
+ENABLE_JITER = os.getenv('ENABLE_JITER', 'True').lower() == 'true'
 
 
 # Function to parse each section
 def parse_section(section):
     items = []
+    if section is None:
+        return items
     for li in section.find_all('li'):
         # Extract raw HTML string
         raw_html = str(li)
@@ -182,6 +184,9 @@ try:
 
 except Exception:
     changelog_content = (pkgutil.get_data('open_webui', 'CHANGELOG.md') or b'').decode()
+
+# Keep the file header and the five versions the popup shows
+changelog_content = '\n## ['.join(changelog_content.split('\n## [', 6)[:6])
 
 # Convert markdown content to HTML
 html_content = markdown.markdown(changelog_content)
@@ -289,6 +294,9 @@ elif DATABASE_TYPE == 'sqlite+sqlcipher' and not os.getenv('DATABASE_URL'):
 # Replace the postgres:// with postgresql://
 if 'postgres://' in DATABASE_URL:
     DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://')
+
+# Lets migrations bypass a pooler such as PgBouncer
+DATABASE_MIGRATION_URL = os.getenv('DATABASE_MIGRATION_URL', DATABASE_URL).replace('postgres://', 'postgresql://')
 
 DATABASE_SCHEMA = os.getenv('DATABASE_SCHEMA', None)
 DATABASE_ENABLE_IAM_TOKEN_AUTH = os.getenv('DATABASE_ENABLE_IAM_TOKEN_AUTH', 'False').lower() == 'true'
@@ -790,6 +798,8 @@ else:
 # Auth
 
 WEBUI_AUTH = os.getenv('WEBUI_AUTH', 'True').lower() == 'true'
+ENABLE_BEARER_SESSIONS = os.getenv('ENABLE_BEARER_SESSIONS', 'True').lower() == 'true'
+ENABLE_BROWSER_SESSION_BINDING = os.getenv('ENABLE_BROWSER_SESSION_BINDING', 'True').lower() == 'true'
 
 ENABLE_INITIAL_ADMIN_SIGNUP = os.getenv('ENABLE_INITIAL_ADMIN_SIGNUP', 'False').lower() == 'true'
 ENABLE_SIGNUP_PASSWORD_CONFIRMATION = os.getenv('ENABLE_SIGNUP_PASSWORD_CONFIRMATION', 'False').lower() == 'true'
@@ -891,6 +901,15 @@ MINERU_MAX_MARKDOWN_BYTES = (
     int(os.getenv('MINERU_MAX_MARKDOWN_BYTES')) if os.getenv('MINERU_MAX_MARKDOWN_BYTES') else None
 )
 
+# Per-PDF limits for the built-in PDF extractor: a small crafted PDF can unpack and emit
+# enough data to stall the server. Unset means no limit beyond pypdf's own.
+PDF_LOADER_MAX_CONTENT_BYTES = (
+    int(os.getenv('PDF_LOADER_MAX_CONTENT_BYTES')) if os.getenv('PDF_LOADER_MAX_CONTENT_BYTES') else None
+)
+PDF_LOADER_MAX_TEXT_CHARS = (
+    int(os.getenv('PDF_LOADER_MAX_TEXT_CHARS')) if os.getenv('PDF_LOADER_MAX_TEXT_CHARS') else None
+)
+
 rapidocr_params = os.getenv('RAPIDOCR_PARAMS', '{"EngineConfig.onnxruntime.intra_op_num_threads": 1}')
 try:
     rapidocr_params = json.loads(rapidocr_params)
@@ -901,7 +920,7 @@ if not isinstance(rapidocr_params, dict):
 
 RAPIDOCR_PARAMS = rapidocr_params
 
-# When enabled, skips pydub-based preprocessing (format conversion, compression,
+# When enabled, skips ffmpeg-based preprocessing (format conversion, compression,
 # and chunked splitting) before sending files to processing engines. Useful when
 # the upstream provider handles these steps or when ffmpeg is unavailable.
 BYPASS_PYDUB_PREPROCESSING = USE_SLIM or os.getenv('BYPASS_PYDUB_PREPROCESSING', 'False').lower() == 'true'
@@ -1231,6 +1250,8 @@ OFFLINE_MODE = os.getenv('OFFLINE_MODE', 'false').lower() == 'true'
 if OFFLINE_MODE:
     os.environ['HF_HUB_OFFLINE'] = '1'
     ENABLE_VERSION_UPDATE_CHECK = False
+
+ENABLE_RUNTIMES = os.getenv('ENABLE_RUNTIMES', 'False' if OFFLINE_MODE else 'True').lower() == 'true'
 
 # Pyodide file persistence
 

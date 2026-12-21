@@ -157,7 +157,7 @@ TEAM_ITEM_TYPES = {
 
 @router.get('/id/{id}/items', dependencies=[Depends(check_teams_enabled)])
 async def get_team_items(id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
-    await require_team(id, user, db)
+    current = await require_team(id, user, db)
     grants = (
         await db.execute(
             select(AccessGrant.resource_type, AccessGrant.resource_id)
@@ -186,9 +186,11 @@ async def get_team_items(id: str, user=Depends(get_verified_user), db: AsyncSess
         if (pin.get('type'), pin.get('id')) in shared
     ]
     # Sub-teams are listed, not merged: their items stay on their own pages.
+    member_team_ids = await Teams.get_team_ids_by_member_id(user.id, db=db)
     items['team'] = [
         {'id': team.id, 'name': team.name, 'meta': team.meta, 'member_count': team.member_count}
         for team in await Teams.get_sub_teams(id, db=db)
+        if not team.is_private or team.id in member_team_ids or user.role == 'admin' or current.role == 'owner'
     ]
     return items
 
@@ -211,7 +213,8 @@ async def update_team_by_id(
             or ('identifier' in form_data.model_fields_set and form_data.identifier != current.identifier)
             or (form_data.meta is not None and form_data.meta.get('icon') != (current.meta or {}).get('icon'))
         )
-        changes = {'manage_team': settings_changed, 'manage_pins': form_data.data is not None}
+        pins_changed = 'data' in form_data.model_fields_set and form_data.data != current.data
+        changes = {'manage_team': settings_changed, 'manage_pins': pins_changed}
         if (
             moved
             or (form_data.is_private is not None and form_data.is_private != current.is_private)

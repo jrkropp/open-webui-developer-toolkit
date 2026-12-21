@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy } from 'svelte';
 	import { writable } from 'svelte/store';
 	import { goto } from '$app/navigation';
@@ -20,6 +21,7 @@
 	import { getFolderById, updateFolderById } from '$lib/apis/folders';
 	import { uploadFile } from '$lib/apis/files';
 	import { decodeString, formatFileSize } from '$lib/utils';
+	import { withListFocus } from '$lib/utils/listFocus';
 
 	import FilesOverlay from '$lib/components/chat/MessageInput/FilesOverlay.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -56,6 +58,7 @@
 	let saving = 0;
 	let dragging = false;
 	let inputElement: HTMLInputElement;
+	let listElement: HTMLUListElement;
 
 	$: files = (folder?.data?.files ?? []) as Item[];
 	/** Everything shown, saved first, so the count in the toolbar matches the list. */
@@ -88,10 +91,10 @@
 		saving++;
 		const run = queue
 			.then(async () => {
-				const latest = await getFolderById(localStorage.token, folderId);
+				const latest = await getFolderById(getAccessToken(), folderId);
 				const next = change((latest?.data?.files ?? []) as Item[]);
 				if (!next) return false;
-				const updated = await updateFolderById(localStorage.token, folderId, {
+				const updated = await updateFolderById(getAccessToken(), folderId, {
 					data: { files: next }
 				});
 				if (!updated) return false;
@@ -125,6 +128,10 @@
 	}
 
 	async function remove(item: Item) {
+		if (item.status === 'error') {
+			uploads = uploads.filter((entry) => entry.itemId !== item.itemId);
+			return;
+		}
 		const key = keyOf(item);
 		removing = new Set(removing).add(key);
 		await save((current) => current.filter((entry) => !sameEntry(entry, item)));
@@ -171,6 +178,7 @@
 			itemId
 		};
 		uploads = [...uploads, pending];
+		let failed = false;
 
 		try {
 			// Audio and video are transcribed on upload, in the user's speech-to-text language.
@@ -179,9 +187,16 @@
 				(file.type.startsWith('audio/') || file.type.startsWith('video/')) && language
 					? { language }
 					: null;
-			const uploaded = await uploadFile(localStorage.token, file, metadata);
+			const uploaded = await uploadFile(getAccessToken(), file, metadata);
 			if (!uploaded) return;
-			if (uploaded.error) toast.warning(uploaded.error);
+			if (uploaded.error) {
+				toast.warning(uploaded.error);
+				failed = true;
+				uploads = uploads.map((entry) =>
+					entry.itemId === itemId ? { ...entry, status: 'error', error: uploaded.error } : entry
+				);
+				return;
+			}
 
 			const item: Item = {
 				...pending,
@@ -202,7 +217,7 @@
 		} catch (error) {
 			toast.error(`${error}`);
 		} finally {
-			uploads = uploads.filter((entry) => entry.itemId !== itemId);
+			if (!failed) uploads = uploads.filter((entry) => entry.itemId !== itemId);
 		}
 	}
 
@@ -224,7 +239,7 @@
 					? `/c/${item.id}`
 					: null;
 	const canOpen = (item: Item) =>
-		item.status !== 'uploading' &&
+		!['uploading', 'error'].includes(item.status ?? '') &&
 		(!!pageOf(item) || ['file', 'collection'].includes(item.type ?? 'file'));
 
 	function open(item: Item) {
@@ -340,6 +355,15 @@
 		uploadAll(event.dataTransfer?.files);
 	}}
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{#if query.trim()}
+			{shown.length === 0
+				? $i18n.t('No results found')
+				: shown.length === 1
+					? $i18n.t('1 item')
+					: $i18n.t('{{count}} items', { count: shown.length })}
+		{/if}
+	</div>
 	{#if !items.length}
 		<div class="flex h-full flex-col items-center justify-center gap-1 px-6 pb-16 text-center">
 			<div class="text-sm text-base-800 dark:text-base-100">{$i18n.t('No knowledge yet')}</div>
@@ -372,7 +396,11 @@
 			{$i18n.t('No results found')}
 		</div>
 	{:else}
-		<ul class="scrollbar-hidden h-full overflow-y-auto px-3" aria-label={$i18n.t('Knowledge')}>
+		<ul
+			bind:this={listElement}
+			class="scrollbar-hidden h-full overflow-y-auto px-3"
+			aria-label={$i18n.t('Knowledge')}
+		>
 			{#each shown as item (keyOf(item))}
 				{@const busy = item.status === 'uploading' || removing.has(keyOf(item))}
 				<li
@@ -382,7 +410,7 @@
 						type="button"
 						class="flex min-w-0 flex-1 items-center gap-2.5 text-start disabled:cursor-default"
 						disabled={!canOpen(item)}
-						title={item.description || item.name || item.id || ''}
+						title={item.error || item.description || item.name || item.id || ''}
 						on:click={() => open(item)}
 					>
 						<span class="shrink-0 text-base-400 dark:text-base-500">
@@ -413,6 +441,8 @@
 					<span class="shrink-0 text-[0.6875rem] tabular-nums text-base-400 dark:text-base-500">
 						{#if item.status === 'uploading'}
 							{$i18n.t('Uploading')}
+						{:else if item.status === 'error'}
+							{$i18n.t('Failed')}
 						{:else if (item.type ?? 'file') === 'file' && item.size}
 							{formatFileSize(item.size)}
 						{:else}
@@ -423,10 +453,12 @@
 						<button
 							type="button"
 							class="flex size-5 shrink-0 items-center justify-center rounded-full text-base-400 transition hover:text-base-700 disabled:opacity-50 dark:text-base-500 dark:hover:text-base-200"
+							data-focus-row={keyOf(item)}
 							aria-label={$i18n.t('Remove File')}
 							title={$i18n.t('Remove')}
 							disabled={busy}
-							on:click={() => remove(item)}><XMark className="size-3" /></button
+							on:click={() => withListFocus(listElement, keyOf(item), () => remove(item))}
+							><XMark className="size-3" /></button
 						>
 					{/if}
 				</li>

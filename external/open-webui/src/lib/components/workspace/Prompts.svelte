@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import type { WorkspaceContext } from '$lib/types';
 	import { getPageContext } from '$lib/utils/page';
@@ -30,6 +31,7 @@
 		deletePromptById,
 		togglePromptById,
 		getPromptItems,
+		getPromptOwners,
 		getPromptTags,
 		getPrompts
 	} from '$lib/apis/prompts';
@@ -45,7 +47,11 @@
 	import Icon from '$lib/components/chat/FileNav/Icon.svelte';
 	import Spinner from '../common/Spinner.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
-	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
+	import FilterMenu, {
+		workspaceSections,
+		type WorkspaceFilters
+	} from '$lib/components/workspace/common/FilterMenu.svelte';
+	import FilterChips from '$lib/components/workspace/common/FilterChips.svelte';
 	import SplitCreateButton from '$lib/components/common/SplitCreateButton.svelte';
 	import ProfilePreview from '$lib/components/channel/Messages/Message/ProfilePreview.svelte';
 	import ProfileImage from '$lib/components/chat/Messages/ProfileImage.svelte';
@@ -93,10 +99,21 @@
 	let createPrompt: PromptDraft | null = null;
 	let deletePrompt = null;
 
-	let viewOption = '';
-	let selectedTag = '';
+	let owners: { id: string; name: string }[] = [];
+	let filters: WorkspaceFilters = { viewOption: '', permission: '', owners: [], tags: [] };
+	let filterMenu: FilterMenu;
+	$: filterSections = workspaceSections($i18n, $user?.id, filters, owners, tags, (change) => {
+		filters = { ...filters, ...change };
+		page = 1;
+	});
 	let copiedId: string | null = null;
-	$: hasFilters = Boolean(query || viewOption || selectedTag);
+	$: hasFilters = Boolean(
+		query ||
+		filters.viewOption ||
+		filters.permission ||
+		filters.owners.length ||
+		filters.tags.length
+	);
 
 	let sortKey = 'updated_at';
 	let sortDirection = 'desc';
@@ -123,7 +140,7 @@
 			id: 'prompts-export',
 			label: $i18n.t('Export JSON'),
 			onClick: async () => {
-				const _prompts = await getPrompts(localStorage.token).catch((error) => {
+				const _prompts = await getPrompts(getAccessToken()).catch((error) => {
 					toast.error(`${error}`);
 					return null;
 				});
@@ -155,8 +172,7 @@
 	$: if (
 		loaded &&
 		page &&
-		selectedTag !== undefined &&
-		viewOption !== undefined &&
+		filters !== undefined &&
 		sortKey !== undefined &&
 		sortDirection !== undefined
 	) {
@@ -191,14 +207,16 @@
 
 		try {
 			const res = await getPromptItems(
-				localStorage.token,
+				getAccessToken(),
 				query,
-				viewOption,
-				selectedTag,
+				filters.viewOption,
+				filters.tags,
 				sortKey,
 				sortDirection,
 				page,
-				signal
+				signal,
+				filters.owners,
+				filters.permission
 			).catch((error) => {
 				if (!signal.aborted) toast.error(`${error}`);
 				return null;
@@ -211,12 +229,18 @@
 				total = res.total;
 				workspaceCounts.update((counts) => ({ ...counts, prompts: total }));
 
-				// get tags
-				const fetchedTags = await getPromptTags(localStorage.token).catch((error) => {
-					if (!signal.aborted) toast.error(`${error}`);
-					return [];
-				});
-				if (!signal.aborted) tags = fetchedTags;
+				// get tags and owners
+				const [fetchedTags, fetchedOwners] = await Promise.all([
+					getPromptTags(getAccessToken()).catch((error) => {
+						if (!signal.aborted) toast.error(`${error}`);
+						return [];
+					}),
+					getPromptOwners(getAccessToken()).catch(() => owners)
+				]);
+				if (!signal.aborted) {
+					tags = fetchedTags;
+					owners = fetchedOwners;
+				}
 			}
 		} catch (err) {
 			console.error(err);
@@ -267,7 +291,7 @@
 	};
 
 	const createPromptHandler = async (prompt: PromptDraft) => {
-		const res = await createNewPrompt(localStorage.token, prompt);
+		const res = await createNewPrompt(getAccessToken(), prompt);
 
 		if (res) {
 			toast.success($i18n.t('Prompt created successfully'));
@@ -311,7 +335,7 @@
 	const deleteHandler = async (prompt) => {
 		const command = prompt.command;
 
-		const res = await deletePromptById(localStorage.token, prompt.id).catch((err) => {
+		const res = await deletePromptById(getAccessToken(), prompt.id).catch((err) => {
 			toast.error(err);
 			return null;
 		});
@@ -325,7 +349,7 @@
 	};
 
 	onMount(async () => {
-		viewOption = localStorage?.workspaceViewOption || '';
+		filters = { ...filters, viewOption: localStorage?.workspaceViewOption || '' };
 		loaded = true;
 
 		const onMessage = async (event: MessageEvent) => {
@@ -453,9 +477,9 @@
 					console.log(savedPrompts);
 
 					for (const prompt of savedPrompts) {
-						await createNewPrompt(localStorage.token, {
+						await createNewPrompt(getAccessToken(), {
 							command: prompt.command,
-							name: prompt.name,
+							name: prompt.name || prompt.title,
 							content: prompt.content,
 							tags: prompt.tags
 						}).catch((error) => {
@@ -480,11 +504,20 @@
 
 	<div bind:this={listElement} class="space-y-0">
 		<div class="flex h-8 w-full items-center gap-2 pb-1">
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if hasFilters && total !== null}
+					{total === 0
+						? $i18n.t('No prompts found')
+						: total === 1
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: total })}
+				{/if}
+			</div>
 			<!-- The same search as the Tasks and Chats lists. -->
 			<label
 				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 			>
-				<Icon name="search" size={14} class="shrink-0" />
+				<Icon name="search" class="size-3.5 shrink-0" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -512,39 +545,16 @@
 			</label>
 
 			<div class="flex shrink-0 items-center gap-1">
-				<FilterMenu
-					sections={[
-						{
-							label: $i18n.t('Owner'),
-							value: viewOption,
-							items: [
-								{ value: 'created', label: $i18n.t('Created by you') },
-								{ value: 'shared', label: $i18n.t('Shared with you') }
-							],
-							onChange: (value) => {
-								viewOption = value;
-								localStorage.workspaceViewOption = value;
-								page = 1;
-							}
-						},
-						...((tags ?? []).length > 0
-							? [
-									{
-										label: $i18n.t('Tags'),
-										value: selectedTag,
-										items: tags.map((tag) => ({ value: tag, label: tag })),
-										onChange: (value: string) => {
-											selectedTag = value;
-											page = 1;
-										}
-									}
-								]
-							: [])
-					]}
-				/>
+				<FilterMenu bind:this={filterMenu} sections={filterSections} />
 				<SplitCreateButton actions={createActions} />
 			</div>
 		</div>
+
+		<FilterChips
+			sections={filterSections}
+			onOpen={() => filterMenu?.open()}
+			onClear={() => filterMenu?.focus()}
+		/>
 
 		{#if prompts === null}
 			<div class="w-full h-full flex justify-center items-center my-16 mb-24">
@@ -553,7 +563,7 @@
 		{:else if (prompts ?? []).length !== 0}
 			<div class="@container">
 				<div
-					class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
+					class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 				>
 					<button
 						class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
@@ -592,7 +602,7 @@
 				<div class="grid gap-y-0.5">
 					{#each prompts as prompt (prompt.id)}
 						<div
-							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
+							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
 							role="presentation"
 							on:click={(e) => {
 								if (shouldIgnoreRowClick(e.target)) return;
@@ -739,7 +749,7 @@
 													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 													type="button"
 													data-focus-row={prompt.id}
-													aria-label={$i18n.t('Prompt Menu')}
+													aria-label={$i18n.t('More')}
 													on:click={(e) => {
 														e.preventDefault();
 														e.stopPropagation();
@@ -768,7 +778,7 @@
 															bind:state={prompt.is_active}
 															ariaLabel={$i18n.t('Enabled')}
 															on:change={async () => {
-																togglePromptById(localStorage.token, prompt.id);
+																togglePromptById(getAccessToken(), prompt.id);
 															}}
 														/>
 													</Tooltip>

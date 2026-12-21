@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import UserSettingRow from './UserSettingRow.svelte';
 	import UserSettingSection from './UserSettingSection.svelte';
 	import { getContext, onMount, tick } from 'svelte';
@@ -15,7 +16,7 @@
 		shortcuts
 	} from '$lib/shortcuts';
 	import type { KeybindingsMap, ShortcutDefinition } from '$lib/shortcuts';
-	import { settings, user } from '$lib/stores';
+	import { canUseCanvas, canUseNotes, settings, user } from '$lib/stores';
 	import { canManageChats, canUseTemporaryChats } from '$lib/utils/settings-access';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
@@ -49,6 +50,8 @@
 
 	$: {
 		const allShortcuts = Object.entries(shortcuts).filter(([id, shortcut]) => {
+			if (id === Shortcut.NEW_NOTE && !$canUseNotes) return false;
+			if (id === Shortcut.NEW_CANVAS && !$canUseCanvas) return false;
 			if (
 				id === Shortcut.NEW_TEMPORARY_CHAT &&
 				!canUseTemporaryChats({ user: $user, config: null })
@@ -76,7 +79,7 @@
 
 	const saveKeybindings = async (next: KeybindingsMap) => {
 		keybindings.set(next);
-		await updateUserSettings(localStorage.token, { keybindings: next });
+		await updateUserSettings(getAccessToken(), { keybindings: next });
 	};
 
 	const setBinding = async (id: Shortcut, chord: string) => {
@@ -86,7 +89,7 @@
 
 	const resetBindings = async () => {
 		resetKeybindings();
-		await updateUserSettings(localStorage.token, { keybindings: DEFAULT_KEYBINDINGS });
+		await updateUserSettings(getAccessToken(), { keybindings: DEFAULT_KEYBINDINGS });
 	};
 
 	const getConflict = (id: Shortcut, chord: string): Shortcut | null => {

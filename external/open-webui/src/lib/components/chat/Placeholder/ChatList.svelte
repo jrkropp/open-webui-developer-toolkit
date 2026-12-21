@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { chatId, chatTitle } from '$lib/stores';
@@ -81,11 +82,11 @@
 		renaming = '';
 		if (!title || title === chat.title) return;
 		try {
-			await updateChatById(localStorage.token, chat.id, { title });
+			await updateChatById(getAccessToken(), chat.id, { title });
 			setChatTitle(chat.id, title);
 			if (chat.id === $chatId) chatTitle.set(title);
 			await Promise.all([
-				refreshChatList(localStorage.token, { refreshPinned: true }),
+				refreshChatList(getAccessToken(), { refreshPinned: true }),
 				onTagsChange()
 			]);
 		} catch (error) {
@@ -287,8 +288,9 @@
 								<span
 									class="flex shrink-0 text-base-400 dark:text-base-500"
 									title={$i18n.t('Made by an automation')}
+									role="img"
 									aria-label={$i18n.t('Made by an automation')}
-									><Icon name="clock" size={12} /></span
+									><Icon name="clock" class="size-3" /></span
 								>
 							{/if}
 							{#if chat.search_snippet}

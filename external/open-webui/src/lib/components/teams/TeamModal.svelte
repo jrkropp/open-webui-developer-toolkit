@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -9,7 +10,7 @@
 		type TeamPermissions,
 		type TeamRole
 	} from '$lib/apis/teams';
-	import { user } from '$lib/stores';
+	import { mobile, user } from '$lib/stores';
 
 	import Modal from '$lib/components/common/Modal.svelte';
 	import SettingsSelect from '$lib/components/common/SettingsSelect.svelte';
@@ -71,6 +72,7 @@
 		permissions = { ...(team?.permissions ?? {}) };
 		isPrivate = team?.is_private ?? true;
 		selectedTab = 'general';
+		if ($mobile) return;
 		await tick();
 		const input = document.getElementById('team-name') as HTMLInputElement | null;
 		input?.focus();
@@ -88,7 +90,6 @@
 		}`;
 
 	const submitHandler = async () => {
-		if (!name.trim()) return toast.error($i18n.t('Enter team name'));
 		loading = true;
 		const form = {
 			name,
@@ -98,9 +99,7 @@
 			...(canSetPermissions ? { is_private: isPrivate, permissions } : {})
 		};
 		const res = await (
-			team
-				? updateTeamById(localStorage.token, team.id, form)
-				: createNewTeam(localStorage.token, form)
+			team ? updateTeamById(getAccessToken(), team.id, form) : createNewTeam(getAccessToken(), form)
 		).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -213,9 +212,12 @@
 							</EmojiPicker>
 							<input
 								id="team-name"
+								on:invalid={() => (selectedTab = 'general')}
 								class="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700"
 								type="text"
 								bind:value={name}
+								required
+								pattern=".*\S.*"
 								placeholder={$i18n.t('Enter team name')}
 								autocomplete="off"
 							/>
@@ -248,7 +250,6 @@
 							ariaLabel={$i18n.t('Description')}
 							className="w-full bg-transparent text-sm outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700"
 							placeholder={$i18n.t('Enter description')}
-							maxSize={200}
 							bind:value={description}
 						/>
 					</div>

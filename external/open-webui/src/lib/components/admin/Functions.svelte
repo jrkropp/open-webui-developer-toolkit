@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import { resolveLocalizedResource } from '$lib/utils/localizedContent';
 	import dayjs from 'dayjs';
@@ -95,7 +96,7 @@
 	};
 
 	const downloadFunctions = async () => {
-		const _functions = await exportFunctions(localStorage.token).catch((error) => {
+		const _functions = await exportFunctions(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -160,7 +161,7 @@
 	let editor: { func: any; edit: boolean; clone: boolean } | null = null;
 
 	const openFunction = async (func: { id: string }) => {
-		const item = await getFunctionById(localStorage.token, func.id).catch((error) => {
+		const item = await getFunctionById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -168,9 +169,9 @@
 	};
 
 	const refreshFunctions = async () => {
-		functions = await getFunctionList(localStorage.token).catch(() => functions);
-		_functions.set(await getFunctions(localStorage.token));
-		models.set(await getModels(localStorage.token, false, true));
+		functions = await getFunctionList(getAccessToken()).catch(() => functions);
+		_functions.set(await getFunctions(getAccessToken()));
+		models.set(await getModels(getAccessToken(), false, true));
 	};
 
 	const saveHandler = async (data: any) => {
@@ -201,8 +202,8 @@
 		};
 		const res = await (
 			editingId
-				? updateFunctionById(localStorage.token, editingId, body)
-				: createNewFunction(localStorage.token, body)
+				? updateFunctionById(getAccessToken(), editingId, body)
+				: createNewFunction(getAccessToken(), body)
 		).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -232,7 +233,7 @@
 		return target instanceof Element && !!target.closest('button, a, input, [role="menu"]');
 	};
 	const shareHandler = async (func) => {
-		const item = await getFunctionById(localStorage.token, func.id).catch((error) => {
+		const item = await getFunctionById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -262,7 +263,7 @@
 	};
 
 	const cloneHandler = async (func) => {
-		const _function = await getFunctionById(localStorage.token, func.id).catch((error) => {
+		const _function = await getFunctionById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -281,7 +282,7 @@
 	};
 
 	const exportHandler = async (func) => {
-		const _function = await getFunctionById(localStorage.token, func.id).catch((error) => {
+		const _function = await getFunctionById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -295,7 +296,7 @@
 	};
 
 	const deleteHandler = async (func) => {
-		const res = await deleteFunctionById(localStorage.token, func.id).catch((error) => {
+		const res = await deleteFunctionById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -304,13 +305,13 @@
 			toast.success($i18n.t('Function deleted successfully'));
 			functions = functions.filter((f) => f.id !== func.id);
 
-			_functions.set(await getFunctions(localStorage.token));
-			models.set(await getModels(localStorage.token, false, true));
+			_functions.set(await getFunctions(getAccessToken()));
+			models.set(await getModels(getAccessToken(), false, true));
 		}
 	};
 
 	const toggleGlobalHandler = async (func) => {
-		const res = await toggleGlobalById(localStorage.token, func.id).catch((error) => {
+		const res = await toggleGlobalById(getAccessToken(), func.id).catch((error) => {
 			toast.error(`${error}`);
 		});
 
@@ -325,8 +326,8 @@
 					: toast.success($i18n.t('Function is now globally disabled'));
 			}
 
-			_functions.set(await getFunctions(localStorage.token));
-			models.set(await getModels(localStorage.token, false, true));
+			_functions.set(await getFunctions(getAccessToken()));
+			models.set(await getModels(getAccessToken(), false, true));
 		}
 	};
 
@@ -361,7 +362,7 @@
 
 	onMount(async () => {
 		viewOption = localStorage?.workspaceViewOption || '';
-		functions = await getFunctionList(localStorage.token).catch((error) => {
+		functions = await getFunctionList(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return [];
 		});
@@ -422,7 +423,7 @@
 <ImportModal
 	bind:show={showImportModal}
 	loadUrlHandler={async (url) => {
-		return await loadFunctionByUrl(localStorage.token, url);
+		return await loadFunctionByUrl(getAccessToken(), url);
 	}}
 	onImport={(func) => {
 		editor = { func, edit: false, clone: true };
@@ -466,6 +467,15 @@
 				<div class="flex min-w-0 flex-1">
 					<div class=" self-center ms-1 me-3">
 						<Search className="size-3.5" />
+					</div>
+					<div class="sr-only" aria-live="polite" aria-atomic="true">
+						{#if query !== '' || selectedType !== ''}
+							{filteredItems.length === 0
+								? $i18n.t('No functions found')
+								: filteredItems.length === 1
+									? $i18n.t('1 item')
+									: $i18n.t('{{count}} items', { count: filteredItems.length })}
+						{/if}
 					</div>
 					<input
 						bind:this={searchInput}
@@ -527,7 +537,7 @@
 			</div>
 
 			{#if (filteredItems ?? []).length !== 0}
-				<div class="my-1">
+				<div class="@container my-1">
 					<div
 						class="flex w-full items-center gap-2 px-1.5 pb-0.5 text-xs text-base-400 dark:text-base-600"
 					>
@@ -549,7 +559,7 @@
 						<div class="hidden w-44 shrink-0 md:block"></div>
 
 						<button
-							class="flex w-36 shrink-0 items-center justify-end gap-1 py-0.5 text-end"
+							class="@max-[36rem]:hidden flex w-36 shrink-0 items-center justify-end gap-1 py-0.5 text-end"
 							type="button"
 							on:click={() => setSortKey('updated_at')}
 						>
@@ -587,7 +597,7 @@
 												<Tooltip content={func.id} className="min-w-0" placement="top-start">
 													<button
 														type="button"
-														class="focus-ring block truncate rounded text-start text-[0.8125rem] leading-5 text-base-800 group-hover:underline focus-visible:underline dark:text-base-200"
+														class="focus-ring block max-w-full truncate rounded text-start text-[0.8125rem] leading-5 text-base-800 group-hover:underline focus-visible:underline dark:text-base-200"
 														on:click={() => openFunction(func)}
 														>{resolveLocalizedResource(func, $i18n.language)}</button
 													>
@@ -602,6 +612,7 @@
 												{/if}
 
 												<Tooltip
+													className="@max-[36rem]:hidden flex shrink-0"
 													content={dayjs(func.updated_at * 1000)
 														.locale($i18n.language)
 														.format('LLLL')}
@@ -754,7 +765,7 @@
 												class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												data-focus-row={func.id}
-												aria-label={$i18n.t('Function Menu')}
+												aria-label={$i18n.t('More')}
 												on:click={(e) => {
 													e.preventDefault();
 													e.stopPropagation();
@@ -778,8 +789,8 @@
 													bind:state={func.is_active}
 													ariaLabel={$i18n.t('Enabled')}
 													on:change={async () => {
-														toggleFunctionById(localStorage.token, func.id);
-														models.set(await getModels(localStorage.token, false, true));
+														toggleFunctionById(getAccessToken(), func.id);
+														models.set(await getModels(getAccessToken(), false, true));
 													}}
 												/>
 											</Tooltip>
@@ -837,7 +848,7 @@
 		meta={selectedFunction?.meta}
 		on:save={async () => {
 			await tick();
-			models.set(await getModels(localStorage.token, false, true));
+			models.set(await getModels(getAccessToken(), false, true));
 		}}
 	/>
 
@@ -856,7 +867,7 @@
 						func = func.function;
 					}
 
-					const res = await createNewFunction(localStorage.token, func).catch((error) => {
+					const res = await createNewFunction(getAccessToken(), func).catch((error) => {
 						toast.error(`${error}`);
 						return null;
 					});
@@ -864,9 +875,9 @@
 				}
 
 				if (imported) toast.success($i18n.t('Functions imported successfully'));
-				functions = await getFunctionList(localStorage.token);
-				_functions.set(await getFunctions(localStorage.token));
-				models.set(await getModels(localStorage.token, false, true));
+				functions = await getFunctionList(getAccessToken());
+				_functions.set(await getFunctions(getAccessToken()));
+				models.set(await getModels(getAccessToken(), false, true));
 				importFiles = null;
 				functionsImportInputElement.value = '';
 			};

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
@@ -6,6 +7,7 @@
 
 	import AccessControl from '$lib/components/workspace/common/AccessControl.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
@@ -67,6 +69,7 @@
 
 	let testing = false;
 	let verifying = false;
+	let endpointInput: HTMLInputElement;
 	// Stores the connection can search, offered as suggestions for the Vector Store ID.
 	let storeOptions: { id: string; name: string }[] = [];
 	// A text-search knowledge base can cover several stores; results are merged.
@@ -81,6 +84,7 @@
 	let items: ExternalKnowledgeItem[] = [];
 	let editingItem: ExternalKnowledgeItem | null = null;
 	let editingConnection: ExternalKnowledgeConnection | null = null;
+	let showDeleteConfirm = false;
 	let accessGrants: any[] = [];
 	let testResult: {
 		documents?: string[];
@@ -242,11 +246,11 @@
 
 	const refresh = async () => {
 		const [connectionRes, knowledgeRes] = await Promise.all([
-			getExternalKnowledgeConnections(localStorage.token).catch((error) => {
+			getExternalKnowledgeConnections(getAccessToken()).catch((error) => {
 				toast.error(`${error}`);
 				return null;
 			}),
-			searchKnowledgeBases(localStorage.token, null, null, 1, 'external').catch((error) => {
+			searchKnowledgeBases(getAccessToken(), null, null, 1, 'external').catch((error) => {
 				toast.error(`${error}`);
 				return null;
 			})
@@ -351,7 +355,7 @@
 	const sourceFormIsValid = () => !!sourceForm.name.trim() && testFormIsValid();
 
 	const loadStoreOptions = async () => {
-		const res = await listExternalKnowledgeStores(localStorage.token, {
+		const res = await listExternalKnowledgeStores(getAccessToken(), {
 			...(editingConnection?.id ? { connection_id: editingConnection.id } : {}),
 			connection: connectionPayload()
 		}).catch((error) => {
@@ -364,10 +368,7 @@
 
 	// Checks the endpoint and key by listing the stores, which then fill the Vector Store ID suggestions.
 	const verifyConnection = async () => {
-		if (!sourceForm.endpoint.trim()) {
-			toast.error($i18n.t('Fill the required fields first.'));
-			return;
-		}
+		if (!endpointInput.reportValidity()) return;
 
 		verifying = true;
 		if (await loadStoreOptions()) {
@@ -396,13 +397,20 @@
 	const testSource = async () => {
 		addStoreIds(storeIdInput);
 		if (!testFormIsValid()) {
+			const invalid = endpointInput.form?.querySelector<HTMLInputElement>(
+				'input:required:invalid:not(#external-source-name)'
+			);
+			if (invalid) {
+				invalid.reportValidity();
+				return;
+			}
 			toast.error($i18n.t('Fill the source fields and test query first.'));
 			return;
 		}
 
 		testing = true;
 		testResult = null;
-		const res = await testExternalKnowledgeSource(localStorage.token, {
+		const res = await testExternalKnowledgeSource(getAccessToken(), {
 			...(editingConnection?.id ? { connection_id: editingConnection.id } : {}),
 			connection: connectionPayload(),
 			source: sourcePayload(),
@@ -435,7 +443,7 @@
 		}
 
 		creating = true;
-		const res = await createExternalKnowledgeSource(localStorage.token, {
+		const res = await createExternalKnowledgeSource(getAccessToken(), {
 			name: sourceForm.name,
 			description: sourceForm.description,
 			connection: connectionPayload(),
@@ -471,7 +479,7 @@
 		}
 
 		creating = true;
-		const res = await updateExternalKnowledgeSource(localStorage.token, editingItem.id, {
+		const res = await updateExternalKnowledgeSource(getAccessToken(), editingItem.id, {
 			name: sourceForm.name,
 			description: sourceForm.description,
 			connection: connectionPayload(),
@@ -506,8 +514,8 @@
 		};
 		const res = await (
 			editingConnection
-				? updateExternalKnowledgeConnection(localStorage.token, editingConnection.id, connection)
-				: createExternalKnowledgeConnection(localStorage.token, connection)
+				? updateExternalKnowledgeConnection(getAccessToken(), editingConnection.id, connection)
+				: createExternalKnowledgeConnection(getAccessToken(), connection)
 		).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -527,7 +535,7 @@
 
 		creating = true;
 		const res = await deleteExternalKnowledgeConnection(
-			localStorage.token,
+			getAccessToken(),
 			editingConnection.id
 		).catch((error) => {
 			toast.error(`${error}`);
@@ -558,7 +566,7 @@
 	const toggleConnection = async (connection?: ExternalKnowledgeConnection) => {
 		if (!connection) return;
 
-		const res = await updateExternalKnowledgeConnection(localStorage.token, connection.id, {
+		const res = await updateExternalKnowledgeConnection(getAccessToken(), connection.id, {
 			name: connection.name,
 			provider: connection.provider,
 			endpoint: connection.endpoint,
@@ -692,6 +700,8 @@
 								<div class="flex flex-1 items-center">
 									<input
 										id="external-source-endpoint"
+										bind:this={endpointInput}
+										pattern=".*\S.*"
 										class="w-full flex-1 text-sm bg-transparent outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700"
 										bind:value={sourceForm.endpoint}
 										on:input={markUntested}
@@ -847,6 +857,7 @@
 										id="external-source-collection"
 										class="w-full text-sm bg-transparent outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700"
 										bind:value={storeIdInput}
+										required={!connectionMode && !storeIds.length}
 										on:change={() => addStoreIds(storeIdInput)}
 										on:keydown={(e) => {
 											if (e.isComposing || e.keyCode === 229) return;
@@ -1130,7 +1141,7 @@
 									const item = editingItem;
 									creating = true;
 									try {
-										await updateKnowledgeAccessGrants(localStorage.token, item.id, grants);
+										await updateKnowledgeAccessGrants(getAccessToken(), item.id, grants);
 										item.access_grants = structuredClone(grants);
 										if (editingItem === item) accessGrants = item.access_grants;
 										toast.success($i18n.t('Saved'));
@@ -1150,7 +1161,7 @@
 								<button
 									class="text-xs text-base-500 hover:text-red-600 dark:hover:text-red-400 transition"
 									type="button"
-									on:click={deleteConnection}
+									on:click={() => (showDeleteConfirm = true)}
 								>
 									{$i18n.t('Delete')}
 								</button>
@@ -1176,6 +1187,13 @@
 		</div>
 	</div>
 </Modal>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	message={$i18n.t('Delete this connection?')}
+	confirmLabel={$i18n.t('Delete')}
+	on:confirm={deleteConnection}
+/>
 
 <div class="flex w-full flex-col justify-between text-xs">
 	<div class="mb-2 flex items-center justify-between">

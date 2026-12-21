@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onMount, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -27,6 +28,9 @@
 	import XMark from '$lib/components/icons/XMark.svelte';
 
 	const i18n: Writable<any> = getContext('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('Preparing {{processed}} of {{total}}')
+	// $i18n.t('Processed {{processed}} of {{total}}')
 	const PAGE_SIZE = 50;
 	export let show = false;
 
@@ -74,7 +78,7 @@
 		loadError = false;
 		try {
 			const result = await searchUserFiles(
-				localStorage.token,
+				getAccessToken(),
 				query ? `*${query}*` : '*',
 				nextPage * PAGE_SIZE,
 				PAGE_SIZE
@@ -84,7 +88,7 @@
 			page = nextPage;
 			allFilesLoaded = result.length < PAGE_SIZE;
 			if (!more && !query) {
-				const count = await getUserFileCount(localStorage.token);
+				const count = await getUserFileCount(getAccessToken());
 				if (request === generation) fileCount = count;
 			}
 		} catch {
@@ -126,7 +130,7 @@
 		selectionStatus = 'loading';
 		try {
 			for (let skip = 0; ; skip += PAGE_SIZE) {
-				const result = await searchUserFiles(localStorage.token, pattern, skip, PAGE_SIZE);
+				const result = await searchUserFiles(getAccessToken(), pattern, skip, PAGE_SIZE);
 				if (request !== generation) return;
 				for (const file of result) ids.add(file.id);
 				if (result.length < PAGE_SIZE) break;
@@ -155,7 +159,7 @@
 			await Promise.all(
 				deleteIds.slice(offset, offset + 3).map(async (id) => {
 					try {
-						await deleteFileById(localStorage.token, id);
+						await deleteFileById(getAccessToken(), id);
 						// toast.success($i18n.t('File deleted successfully.'));
 						selectedIds.delete(id);
 						files = files?.filter((file) => file.id !== id) ?? null;
@@ -197,9 +201,9 @@
 			for (const id of ids) {
 				if (stopRequested) return;
 				const file =
-					files?.find((file) => file.id === id) ?? (await getFileById(localStorage.token, id));
+					files?.find((file) => file.id === id) ?? (await getFileById(getAccessToken(), id));
 				if (!file) throw new Error($i18n.t('Could not load files.'));
-				const blob = await getFileBlobById(localStorage.token, id, { attachment: true });
+				const blob = await getFileBlobById(getAccessToken(), id, { attachment: true });
 				filename = (file.filename || 'file').replace(/[\\/]/g, '_');
 				if (filename === '.' || filename === '..') filename = 'file';
 				if (zip) {
@@ -294,7 +298,7 @@
 					disabled={busy || !selectedIds.size}
 					class="flex h-6 items-center gap-1 rounded-lg px-1.5 text-xs text-base-500 transition hover:text-base-900 disabled:opacity-40 dark:text-base-400 dark:hover:text-base-100"
 				>
-					{$i18n.t('Actions')}<Icon name="chevron-down" size={11} />
+					{$i18n.t('Actions')}<Icon name="chevron-down" class="size-2.75" />
 				</button>
 				<div slot="content">
 					<DropdownMenu className="min-w-36" style="border: 0">
@@ -344,7 +348,7 @@
 					}}>{stopRequested ? $i18n.t('Stopping...') : $i18n.t('Stop')}</button
 				>
 			{:else}
-				<Icon name="search" size={13} class="shrink-0 text-base-400" />
+				<Icon name="search" class="size-3.25 shrink-0 text-base-400" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent py-1 text-xs outline-hidden placeholder:text-base-400"
@@ -433,7 +437,7 @@
 					>
 						{$i18n.t('Filename')}{#if orderBy === 'filename'}<Icon
 								name={direction === 'asc' ? 'chevron-up' : 'chevron-down'}
-								size={10}
+								class="size-2.5"
 							/>{/if}
 					</button>
 					<span class="text-end">{$i18n.t('Size')}</span>
@@ -447,7 +451,7 @@
 					>
 						{$i18n.t('Created at')}{#if orderBy === 'created_at'}<Icon
 								name={direction === 'asc' ? 'chevron-up' : 'chevron-down'}
-								size={10}
+								class="size-2.5"
 							/>{/if}
 					</button>
 				</div>
@@ -485,9 +489,7 @@
 								showFileItemModal = true;
 							}}
 						>
-							<FileTypeIcon name={file.filename} size={14} /><span class="truncate"
-								>{file.filename}</span
-							>
+							<FileTypeIcon name={file.filename} /><span class="truncate">{file.filename}</span>
 						</button>
 						<span class="truncate text-end text-[0.6875rem] tabular-nums text-base-400"
 							>{formatFileSize(file.meta?.size ?? 0)}</span
@@ -507,7 +509,7 @@
 								aria-label={$i18n.t('Actions for {{filename}}', { filename: file.filename })}
 								disabled={busy}
 								class="flex size-6 items-center justify-center rounded-lg text-base-400 transition hover:text-base-700 disabled:opacity-40 dark:hover:text-base-200"
-								><Icon name="three-dots" size={14} /></button
+								><Icon name="three-dots" class="size-3.5" /></button
 							>
 							<div slot="content">
 								<DropdownMenu className="min-w-36" style="border: 0">

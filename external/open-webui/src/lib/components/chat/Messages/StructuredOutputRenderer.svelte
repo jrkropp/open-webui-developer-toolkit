@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { commentSurface, contentHash } from '$lib/components/comments/anchors';
 	import { getContext, onDestroy } from 'svelte';
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
+	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Image from '$lib/components/common/Image.svelte';
 	import ToolCallDisplay from '$lib/components/common/ToolCallDisplay.svelte';
 	import ToolOutputFile from './ToolOutputFile.svelte';
@@ -43,6 +45,7 @@
 	export let formatMessageContent: (content: string) => string = (content) => content;
 	export let onSave: any = () => {};
 	export let onSourceClick: any = () => {};
+	export let onOpenPath: ((path: string) => void) | null = null;
 	export let onTaskClick: any = () => {};
 	export let onUpdate: any = () => {};
 	export let onPreview: any = () => {};
@@ -62,7 +65,7 @@
 		resolvingCallId = callId;
 		try {
 			const res = await resolveChatMessageToolCall(
-				localStorage.token,
+				getAccessToken(),
 				chatId,
 				messageId,
 				callId,
@@ -132,6 +135,7 @@
 					{chatId}
 					{messageId}
 					content={formatMessageContent(displayItem.text)}
+					{onOpenPath}
 					{model}
 					{save}
 					{preview}
@@ -225,7 +229,7 @@
 										{chatId}
 										{messageId}
 										content={detailToken.text}
-										{done}
+										done={done || detailToken.attributes?.done === 'true'}
 										{allowEmbeds}
 										{save}
 										{preview}
@@ -254,6 +258,16 @@
 		{#if displayItem.item?.displayed || ($settings?.machineFileDisplay ?? $settings?.terminalFileDisplay) === 'inline'}
 			<ToolOutputFile item={displayItem.item} {chatId} modelId={model?.id ?? null} />
 		{/if}
+	{:else if displayItem.type === 'resource'}
+		<div class="my-1.5 max-w-full">
+			<FileItem
+				item={displayItem.item}
+				name={displayItem.item.name}
+				type={displayItem.item.type}
+				size={0}
+				small={true}
+			/>
+		</div>
 	{:else if displayItem.type === 'steps'}
 		<Collapsible
 			title={stepsTitle}
@@ -282,6 +296,7 @@
 					{allowToolApproval}
 					{sourceIds}
 					{formatMessageContent}
+					{onOpenPath}
 					{onSave}
 					{onSourceClick}
 					{onTaskClick}
@@ -332,7 +347,7 @@
 							{chatId}
 							{messageId}
 							content={detailToken.text}
-							{done}
+							done={done || detailToken.attributes?.done === 'true'}
 							{allowEmbeds}
 							{save}
 							{preview}

@@ -2,6 +2,7 @@
 	import { getContext } from 'svelte';
 	const i18n = getContext('i18n');
 
+	import { mobile } from '$lib/stores';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
@@ -78,8 +79,18 @@
 				bind:value={query}
 				placeholder={$i18n.t('Search')}
 				aria-label={$i18n.t('Search')}
-				autofocus
+				autofocus={!$mobile}
 			/>
+		</div>
+
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if query.trim() && !loading && !error}
+				{filtered.length === 0
+					? $i18n.t('No results found')
+					: filtered.length === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', { count: filtered.length })}
+			{/if}
 		</div>
 
 		<div class="h-[28rem] max-h-[60vh] overflow-y-auto px-2 pb-2 scrollbar-hover">

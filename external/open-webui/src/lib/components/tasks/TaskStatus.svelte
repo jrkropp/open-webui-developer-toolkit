@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
+	import { settings } from '$lib/stores';
 	import type { Task } from '$lib/apis/tasks';
 	import type { CustomStatus } from '$lib/utils/folders';
 	import { taskStatusSince, taskStatuses } from '$lib/utils/tasks';
@@ -50,7 +51,7 @@
 			type="button"
 			class="flex shrink-0 items-center gap-1.5 rounded-md transition-colors {labeled
 				? 'h-6 px-1 text-xs hover:text-base-900 dark:hover:text-base-0'
-				: 'size-5 justify-center hover:bg-base-100 dark:hover:bg-base-800'}"
+				: `${($settings?.highContrastMode ?? false) ? 'size-6' : 'size-5'} justify-center hover:bg-base-100 dark:hover:bg-base-800`}"
 			aria-label={$i18n.t('Status for {{title}}: {{status}}', {
 				title: task.title,
 				status: current?.name ?? task.status
@@ -78,7 +79,7 @@
 			{#if onManage}
 				<hr class="border-base-50/30 dark:border-base-800/30" />
 				<button type="button" on:click={() => onManage?.(statuses)}>
-					<Icon name="pencil" size={14} />{$i18n.t('Edit statuses…')}
+					<Icon name="pencil" class="size-3.5" />{$i18n.t('Edit statuses…')}
 				</button>
 			{/if}
 		</DropdownMenu>
